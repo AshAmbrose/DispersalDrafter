@@ -1,0 +1,17 @@
+
+{
+  "placeholderImages": [
+    {
+      "id": "draft-hero",
+      "description": "Abstract sports strategy and focus",
+      "imageUrl": "https://picsum.photos/seed/draft1/1200/600",
+      "imageHint": "sports strategy"
+    },
+    {
+      "id": "player-avatar",
+      "description": "Generic athlete profile silhouette",
+      "imageUrl": "https://picsum.photos/seed/athlete/200/200",
+      "imageHint": "athlete profile"
+    }
+  ]
+}

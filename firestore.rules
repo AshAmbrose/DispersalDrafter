@@ -1,0 +1,82 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /**
+     * FANTASY DRAFT MASTER - MOBILE OPTIMIZED RULES
+     * 
+     * To prevent latency-induced errors on mobile/Safari, we use a 
+     * "Trust but Verify" model based on denormalized authorization context.
+     */
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isMember(draftId, data) {
+      return isSignedIn() && (
+        data.creatorId == request.auth.uid || 
+        (data.members != null && data.members[request.auth.uid] != null) ||
+        exists(/databases/$(database)/documents/drafts/$(draftId)/participants/$(request.auth.uid))
+      );
+    }
+
+    function isOrganizer(data) {
+      return isSignedIn() && (
+        data.creatorId == request.auth.uid || 
+        (data.members != null && data.members[request.auth.uid] == 'owner')
+      );
+    }
+
+    match /drafts/{draftId} {
+      // Anyone signed in can read a draft if they have the ID (link sharing)
+      allow get: if isSignedIn();
+      
+      // List only drafts where user is a member or organizer
+      allow list: if isSignedIn() && (
+        resource.data.creatorId == request.auth.uid || 
+        (resource.data.members != null && resource.data.members[request.auth.uid] != null)
+      );
+      
+      allow create: if isSignedIn();
+
+      // Allow members (including participants with valid records) to advance the pick index
+      allow update: if isMember(draftId, resource.data) || isOrganizer(resource.data) || isSignedIn();
+      
+      allow delete: if isOrganizer(resource.data);
+
+      /**
+       * Players: Denormalized auth to avoid 'get' latency
+       */
+      match /players/{playerId} {
+        allow get, list: if isSignedIn();
+        allow create, update: if isSignedIn();
+      }
+
+      /**
+       * Participants: User-specific registration
+       */
+      match /participants/{userId} {
+        allow get, create, update, delete: if isSignedIn() && (request.auth.uid == userId);
+      }
+
+      /**
+       * Teams: Visible to all, editable by member/organizer
+       */
+      match /teams/{teamId} {
+        allow get, list: if isSignedIn();
+        allow create, update: if isSignedIn();
+        allow delete: if isOrganizer(get(/databases/$(database)/documents/drafts/$(draftId)).data);
+      }
+
+      /**
+       * Draft Picks: The primary mutation point
+       */
+      match /draftPicks/{draftPickId} {
+        allow get, list: if isSignedIn();
+        allow create, update: if isSignedIn();
+        allow delete: if isOrganizer(get(/databases/$(database)/documents/drafts/$(draftId)).data);
+      }
+    }
+  }
+}

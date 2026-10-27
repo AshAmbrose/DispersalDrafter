@@ -1,0 +1,73 @@
+{
+  "entities": {
+    "Player": {
+      "title": "Player",
+      "type": "object",
+      "description": "Represents a real-world athlete available for drafting.",
+      "properties": {
+        "id": { "type": "string" },
+        "rank": { "type": "number" },
+        "name": { "type": "string" },
+        "position": { "type": "string" },
+        "age": { "type": "number" }
+      },
+      "required": ["id", "rank", "name", "position", "age"]
+    },
+    "Team": {
+      "title": "Team",
+      "type": "object",
+      "description": "Represents a fantasy team in a draft.",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "owner": { "type": "string" },
+        "draftId": { "type": "string" }
+      },
+      "required": ["id", "name", "owner", "draftId"]
+    },
+    "Draft": {
+      "title": "Draft",
+      "type": "object",
+      "description": "Represents a draft event.",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "status": { "type": "string" },
+        "members": { "type": "object" }
+      },
+      "required": ["id", "name", "status"]
+    },
+    "Participant": {
+      "title": "Participant",
+      "type": "object",
+      "description": "Tracks a user's role and assigned team within a specific draft.",
+      "properties": {
+        "id": { "type": "string", "description": "The User UID" },
+        "teamId": { "type": "string" },
+        "draftId": { "type": "string" }
+      },
+      "required": ["id", "teamId", "draftId"]
+    }
+  },
+  "auth": {
+    "providers": ["anonymous"]
+  },
+  "firestore": {
+    "/drafts/{draftId}": {
+      "schema": "Draft",
+      "description": "Root draft document."
+    },
+    "/drafts/{draftId}/participants/{userId}": {
+      "schema": "Participant",
+      "description": "User registration for a draft."
+    },
+    "/drafts/{draftId}/teams/{teamId}": {
+      "schema": "Team",
+      "description": "Teams in the draft."
+    },
+    "/drafts/{draftId}/players/{playerId}": {
+      "schema": "Player",
+      "description": "Denormalized players for the session."
+    }
+  }
+}

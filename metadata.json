@@ -1,0 +1,7 @@
+{
+  "name": "Dispersal Drafter",
+  "description": "Professional turn-based drafting for your league assets.",
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

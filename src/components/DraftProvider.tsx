@@ -1,0 +1,525 @@
+
+"use client"
+
+import React, { createContext, useContext, useCallback, useMemo, useEffect, useState, useRef } from 'react';
+import { useParams, useSearchParams, useRouter } from 'next/navigation';
+import { 
+  collection, 
+  doc, 
+  writeBatch, 
+  serverTimestamp, 
+  increment,
+  query,
+  where,
+  deleteDoc,
+  getDocs,
+  updateDoc
+} from 'firebase/firestore';
+import { 
+  useFirestore, 
+  useDoc, 
+  useCollection, 
+  useMemoFirebase, 
+  useUser, 
+  useAuth,
+  initiateAnonymousSignIn,
+  errorEmitter,
+  FirestorePermissionError,
+  setDocumentNonBlocking,
+  updateDocumentNonBlocking
+} from '@/firebase';
+import { Player, Team, Pick, DraftSession } from '@/lib/types';
+import { sendDraftSummaryUpdateAction } from '@/app/actions/draft-actions';
+import { useToast } from "@/hooks/use-toast";
+
+interface DraftContextType {
+  session: DraftSession;
+  myDrafts: any[] | null;
+  draftPlayer: (playerId: string, teamId: string) => void;
+  skipPick: (teamId: string) => void;
+  updateTeamName: (teamId: string, newName: string) => void;
+  initializeDraft: (players: Player[], teamCount: number, rounds: number, name: string, email: string, webhookUrl: string) => Promise<string>;
+  resetSession: () => void;
+  deleteDraft: (draftId: string) => Promise<void>;
+  rollbackToPick: (targetPickIndex: number) => Promise<void>;
+  getCurrentDraftingTeamId: () => string | null;
+  claimTeam: (draftCode: string) => Promise<string | null>;
+  isLoading: boolean;
+  participantTeamId: string | null;
+}
+
+const DraftContext = createContext<DraftContextType | undefined>(undefined);
+
+const generateCode = () => Math.random().toString(36).substring(2, 8).toUpperCase();
+
+export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const db = useFirestore();
+  const auth = useAuth();
+  const router = useRouter();
+  const { toast } = useToast();
+  const { user, isUserLoading } = useUser();
+  const params = useParams();
+  const searchParams = useSearchParams();
+  const autoSkipRef = useRef<number>(0);
+  
+  const draftIdFromUrl = (params?.draftId as string) || searchParams.get('draftId');
+
+  useEffect(() => {
+    if (!isUserLoading && !user) {
+      initiateAnonymousSignIn(auth);
+    }
+  }, [user, isUserLoading, auth]);
+
+  const myDraftsQuery = useMemoFirebase(() => {
+    if (!user?.uid || isUserLoading) return null;
+    return query(
+      collection(db, 'drafts'),
+      where('members.' + user.uid, 'in', ['owner', 'participant'])
+    );
+  }, [db, user?.uid, isUserLoading]);
+
+  const { data: myDraftsRaw, isLoading: isMyDraftsLoading } = useCollection<any>(myDraftsQuery);
+
+  const myDrafts = useMemo(() => {
+    if (!myDraftsRaw) return null;
+    return [...myDraftsRaw].sort((a, b) => {
+      const aTime = a.updatedAt?.seconds || new Date(a.updatedAt).getTime() || 0;
+      const bTime = b.updatedAt?.seconds || new Date(b.updatedAt).getTime() || 0;
+      return bTime - aTime;
+    });
+  }, [myDraftsRaw]);
+
+  const draftRef = useMemoFirebase(() => (draftIdFromUrl && draftIdFromUrl !== 'active' ? doc(db, 'drafts', draftIdFromUrl) : null), [db, draftIdFromUrl]);
+  
+  const playersQuery = useMemoFirebase(() => {
+    if (!draftIdFromUrl || draftIdFromUrl === 'active') return null;
+    return query(collection(db, 'drafts', draftIdFromUrl, 'players'));
+  }, [db, draftIdFromUrl]);
+
+  const teamsQuery = useMemoFirebase(() => {
+    if (!draftIdFromUrl || draftIdFromUrl === 'active') return null;
+    return query(collection(db, 'drafts', draftIdFromUrl, 'teams'));
+  }, [db, draftIdFromUrl]);
+
+  const picksQuery = useMemoFirebase(() => {
+    if (!draftIdFromUrl || draftIdFromUrl === 'active') return null;
+    return query(collection(db, 'drafts', draftIdFromUrl, 'draftPicks'));
+  }, [db, draftIdFromUrl]);
+
+  const participantRef = useMemoFirebase(() => {
+    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid) return null;
+    return doc(db, 'drafts', draftIdFromUrl, 'participants', user.uid);
+  }, [db, draftIdFromUrl, user?.uid]);
+
+  const { data: draftDoc, isLoading: isDraftLoading } = useDoc<any>(draftRef);
+  const { data: players, isLoading: isPlayersLoading } = useCollection<Player>(playersQuery);
+  const { data: teams, isLoading: isTeamsLoading } = useCollection<Team>(teamsQuery);
+  const { data: picks, isLoading: isPicksLoading } = useCollection<Pick>(picksQuery);
+  const { data: participantDoc, isLoading: isParticipantLoading } = useDoc<any>(participantRef);
+
+  const session = useMemo((): DraftSession => {
+    if (!draftDoc) return {
+      id: 'idle',
+      title: 'New Draft Session',
+      players: [],
+      teams: [],
+      picks: [],
+      currentPickIndex: 1,
+      lastPickAt: null,
+      config: { rounds: 10, snake: true }
+    };
+
+    const sortedPlayers = (players || []).sort((a, b) => a.name.localeCompare(b.name));
+    const sortedTeams = (teams || []).sort((a, b) => a.id.localeCompare(b.id));
+    const sortedPicks = (picks || []).sort((a, b) => a.overall - b.overall);
+
+    let lastPickAt: string | null = null;
+    if (draftDoc.updatedAt) {
+      if (typeof draftDoc.updatedAt.toDate === 'function') {
+        lastPickAt = draftDoc.updatedAt.toDate().toISOString();
+      } else if (typeof draftDoc.updatedAt === 'string') {
+        lastPickAt = new Date(draftDoc.updatedAt).toISOString();
+      } else if (draftDoc.updatedAt.seconds) {
+        lastPickAt = new Date(draftDoc.updatedAt.seconds * 1000).toISOString();
+      }
+    }
+
+    return {
+      id: draftDoc.id,
+      title: draftDoc.name || 'Live League Draft',
+      commissionerEmail: draftDoc.commissionerEmail,
+      webhookUrl: draftDoc.webhookUrl,
+      players: sortedPlayers,
+      teams: sortedTeams,
+      picks: sortedPicks,
+      currentPickIndex: draftDoc.currentPickIndex || 1,
+      lastPickAt,
+      config: { 
+        rounds: draftDoc.rounds || 10, 
+        snake: draftDoc.snake !== undefined ? draftDoc.snake : true 
+      }
+    };
+  }, [draftDoc, players, teams, picks]);
+
+  const getCurrentDraftingTeamId = useCallback(() => {
+    if (!session.teams.length) return null;
+    
+    const pickIndex = session.currentPickIndex;
+    const totalTeams = session.teams.length;
+    
+    if (pickIndex > (session.config.rounds * totalTeams)) return null;
+
+    const round = Math.ceil(pickIndex / totalTeams);
+    const isEvenRound = round % 2 === 0;
+    const relativePick = (pickIndex - 1) % totalTeams;
+
+    if (session.config.snake && isEvenRound) {
+      return session.teams[totalTeams - 1 - relativePick]?.id || null;
+    }
+    
+    return session.teams[relativePick]?.id || null;
+  }, [session]);
+
+  const claimTeam = async (code: string): Promise<string | null> => {
+    if (!user?.uid || !draftIdFromUrl || draftIdFromUrl === 'active') return null;
+    
+    const matchingTeam = teams?.find(t => t.draftCode === code);
+    if (!matchingTeam) return null;
+
+    const pRef = doc(db, 'drafts', draftIdFromUrl, 'participants', user.uid);
+    
+    setDocumentNonBlocking(pRef, {
+      id: user.uid,
+      teamId: matchingTeam.id,
+      draftId: draftIdFromUrl,
+      assignedAt: new Date().toISOString(),
+      creatorId: draftDoc?.creatorId || 'unknown'
+    }, { merge: true });
+
+    const dRef = doc(db, 'drafts', draftIdFromUrl);
+    updateDoc(dRef, {
+      [`members.${user.uid}`]: 'participant'
+    }).catch((err) => {
+      console.error("Error updating draft members on claim:", err);
+    });
+
+    return matchingTeam.id;
+  };
+
+  const skipPick = useCallback((teamId: string) => {
+    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid || !session.id) return;
+
+    const currentPick = session.currentPickIndex;
+    const pickRef = doc(collection(db, 'drafts', draftIdFromUrl, 'draftPicks'));
+    const draftRefUpdate = doc(db, 'drafts', draftIdFromUrl);
+
+    const creatorId = draftDoc?.creatorId || 'unknown';
+    const membersMap = draftDoc?.members || { [user.uid]: 'participant' };
+
+    const pickData = {
+      overall: currentPick,
+      round: Math.ceil(currentPick / (session.teams.length || 1)),
+      pickNumber: currentPick,
+      playerId: 'PASSED',
+      teamId,
+      draftId: draftIdFromUrl,
+      id: pickRef.id,
+      pickedAt: new Date().toISOString(),
+      creatorId,
+      members: membersMap,
+      isPass: true
+    };
+
+    setDocumentNonBlocking(pickRef, pickData, { merge: true });
+
+    updateDocumentNonBlocking(draftRefUpdate, { 
+      currentPickIndex: increment(1),
+      updatedAt: serverTimestamp()
+    });
+
+    const team = session.teams.find(t => t.id === teamId);
+    if (team) {
+       sendDraftSummaryUpdateAction({
+        draftName: session.title,
+        commissionerEmail: session.commissionerEmail || '',
+        webhookUrl: session.webhookUrl,
+        picks: [...session.picks.map(p => ({
+          overall: p.overall,
+          teamName: session.teams.find(t => t.id === p.teamId)?.name || p.teamId,
+          playerName: p.isPass ? 'PASSED' : (session.players.find(pl => pl.id === p.playerId)?.name || p.playerId),
+          position: p.isPass ? '-' : (session.players.find(pl => pl.id === p.playerId)?.position || 'N/A')
+        })), {
+          overall: currentPick,
+          teamName: team.name,
+          playerName: 'PASSED',
+          position: '-'
+        }].sort((a,b) => a.overall - b.overall)
+      }).catch((err) => {
+        console.error("Error sending draft summary update after skip:", err);
+      });
+    }
+  }, [db, draftIdFromUrl, user?.uid, session, draftDoc]);
+
+  // AUTO-SKIP LOGIC: Trigger skip if team is full and no picks are available
+  useEffect(() => {
+    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !session.id || session.id === 'idle') return;
+    
+    const draftingTeamId = getCurrentDraftingTeamId();
+    if (!draftingTeamId) return;
+
+    const currentPick = session.currentPickIndex;
+    
+    // Safety: don't process the same pick index twice in a row locally
+    if (autoSkipRef.current === currentPick) return;
+
+    const teamPlayersCount = session.players.filter(p => p.draftedBy === draftingTeamId && p.position !== 'PICK').length;
+    const availablePicksCount = session.players.filter(p => !p.draftedBy && p.position === 'PICK').length;
+
+    if (teamPlayersCount >= 28 && availablePicksCount === 0) {
+      autoSkipRef.current = currentPick;
+      skipPick(draftingTeamId);
+    }
+  }, [session.currentPickIndex, session.players, session.id, draftIdFromUrl, getCurrentDraftingTeamId, skipPick]);
+
+  const initializeDraft = async (playersList: Player[], teamCount: number, rounds: number, name: string, email: string, webhookUrl: string): Promise<string> => {
+    if (!user?.uid) throw new Error("Initializing secure session...");
+
+    const batch = writeBatch(db);
+    const newDraftRef = doc(collection(db, 'drafts'));
+    const dId = newDraftRef.id;
+
+    const members = { [user.uid]: 'owner' };
+
+    const draftData = {
+      id: dId,
+      name: name || 'Live League Draft',
+      commissionerEmail: email,
+      webhookUrl: webhookUrl,
+      status: 'in_progress',
+      currentPickIndex: 1,
+      rounds,
+      snake: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      creatorId: user.uid,
+      members
+    };
+    batch.set(newDraftRef, draftData);
+
+    Array.from({ length: teamCount }, (_, i) => {
+      const teamId = `team-${i + 1}`;
+      const tRef = doc(db, 'drafts', dId, 'teams', teamId);
+      batch.set(tRef, {
+        id: teamId,
+        draftId: dId,
+        name: `Team ${i + 1}`,
+        owner: `Owner ${i + 1}`,
+        color: `hsl(${(i * 360) / teamCount}, 70%, 50%)`,
+        draftCode: generateCode(),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        members,
+        creatorId: user.uid
+      });
+    });
+
+    playersList.forEach((p, idx) => {
+      const playerId = `p-${idx}`;
+      const pRef = doc(db, 'drafts', dId, 'players', playerId);
+      batch.set(pRef, {
+        ...p,
+        id: playerId,
+        draftId: dId,
+        members,
+        creatorId: user.uid
+      });
+    });
+
+    try {
+      await batch.commit();
+    } catch (e: any) {
+      console.error("Error committing draft initialization batch:", e);
+      const permissionError = new FirestorePermissionError({
+        path: `drafts/${dId}`,
+        operation: 'create',
+        requestResourceData: draftData,
+      });
+      errorEmitter.emit('permission-error', permissionError);
+      throw permissionError;
+    }
+    
+    return dId;
+  };
+
+  const updateTeamName = (teamId: string, newName: string) => {
+    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid) return;
+    const teamRef = doc(db, 'drafts', draftIdFromUrl, 'teams', teamId);
+    updateDocumentNonBlocking(teamRef, { 
+      name: newName,
+      updatedAt: new Date().toISOString()
+    });
+  };
+
+  const rollbackToPick = async (targetPickIndex: number) => {
+    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid) return;
+
+    const batch = writeBatch(db);
+    const picksToDelete = session.picks.filter(p => p.overall >= targetPickIndex);
+    
+    picksToDelete.forEach(p => {
+      const pRef = doc(db, 'drafts', draftIdFromUrl, 'draftPicks', p.id);
+      batch.delete(pRef);
+      
+      const playerRef = doc(db, 'drafts', draftIdFromUrl, 'players', p.playerId);
+      batch.update(playerRef, {
+        draftedBy: null,
+        teamId: null,
+        pickNumber: null
+      });
+    });
+
+    const dRef = doc(db, 'drafts', draftIdFromUrl);
+    batch.update(dRef, {
+      currentPickIndex: targetPickIndex,
+      updatedAt: serverTimestamp()
+    });
+
+    try {
+      await batch.commit();
+      toast({ title: "Rollback Successful", description: `Reverted to Pick #${targetPickIndex}` });
+    } catch (e: any) {
+      console.error("Error during draft rollback:", e);
+      toast({ variant: "destructive", title: "Rollback Failed", description: "Insufficient permissions." });
+    }
+  };
+
+  const draftPlayer = (playerId: string, teamId: string) => {
+    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid || !session.id) return;
+    
+    const draftingNowId = getCurrentDraftingTeamId();
+    if (teamId !== draftingNowId) return;
+
+    const playerToDraft = session.players.find(p => p.id === playerId);
+    if (!playerToDraft) return;
+
+    if (playerToDraft.position !== 'PICK') {
+      const currentTeamPlayers = session.players.filter(p => p.draftedBy === teamId && p.position !== 'PICK');
+      if (currentTeamPlayers.length >= 28) {
+        toast({
+          variant: "destructive",
+          title: "Roster Full",
+          description: "You have reached the maximum of 18 bench players + 10 starters (28 total).",
+        });
+        return;
+      }
+    }
+
+    const currentPick = session.currentPickIndex;
+    const playerRef = doc(db, 'drafts', draftIdFromUrl, 'players', playerId);
+    const pickRef = doc(collection(db, 'drafts', draftIdFromUrl, 'draftPicks'));
+    const draftRefUpdate = doc(db, 'drafts', draftIdFromUrl);
+
+    const creatorId = draftDoc?.creatorId || 'unknown';
+    const membersMap = draftDoc?.members || { [user.uid]: 'participant' };
+
+    const pickData = {
+      overall: currentPick,
+      round: Math.ceil(currentPick / (session.teams.length || 1)),
+      pickNumber: currentPick,
+      playerId,
+      teamId,
+      draftId: draftIdFromUrl,
+      id: pickRef.id,
+      pickedAt: new Date().toISOString(),
+      creatorId,
+      members: membersMap
+    };
+
+    updateDocumentNonBlocking(playerRef, { 
+      draftedBy: teamId, 
+      teamId: teamId,
+      pickNumber: currentPick,
+      members: membersMap,
+      creatorId
+    });
+    
+    setDocumentNonBlocking(pickRef, pickData, { merge: true });
+
+    updateDocumentNonBlocking(draftRefUpdate, { 
+      currentPickIndex: increment(1),
+      updatedAt: serverTimestamp()
+    });
+
+    const team = session.teams.find(t => t.id === teamId);
+    
+    if (playerToDraft && team) {
+      const allPicks = [...session.picks.map(p => {
+        const pPlayer = session.players.find(pl => pl.id === p.playerId);
+        const pTeam = session.teams.find(tl => tl.id === p.teamId);
+        return {
+          overall: p.overall,
+          teamName: pTeam?.name || p.teamId,
+          playerName: p.isPass ? 'PASSED' : (pPlayer?.name || p.playerId),
+          position: p.isPass ? '-' : (pPlayer?.position || 'N/A')
+        };
+      }), {
+        overall: currentPick,
+        teamName: team.name,
+        playerName: playerToDraft.name,
+        position: playerToDraft.position
+      }].sort((a,b) => a.overall - b.overall);
+
+      sendDraftSummaryUpdateAction({
+        draftName: session.title,
+        commissionerEmail: session.commissionerEmail || '',
+        webhookUrl: session.webhookUrl,
+        picks: allPicks
+      }).catch((err) => {
+        console.error("Error sending draft summary update after pick:", err);
+      });
+    }
+  };
+
+  const resetSession = async () => {
+    if (!draftIdFromUrl || draftIdFromUrl === 'active') return;
+    await deleteDraft(draftIdFromUrl);
+  };
+
+  const deleteDraft = async (dId: string) => {
+    if (!user?.uid) return;
+    try {
+      await deleteDoc(doc(db, 'drafts', dId));
+      toast({ title: "Draft Deleted" });
+      if (draftIdFromUrl === dId) router.push('/');
+    } catch (e) {
+      console.error("Error deleting draft:", e);
+      toast({ variant: "destructive", title: "Error", description: "Insufficient permissions." });
+    }
+  };
+
+  return (
+    <DraftContext.Provider value={{ 
+      session, 
+      myDrafts,
+      draftPlayer, 
+      skipPick,
+      updateTeamName,
+      initializeDraft, 
+      resetSession, 
+      deleteDraft,
+      rollbackToPick,
+      getCurrentDraftingTeamId,
+      claimTeam,
+      isLoading: isDraftLoading || isPlayersLoading || isTeamsLoading || isPicksLoading || isUserLoading || isParticipantLoading || isMyDraftsLoading,
+      participantTeamId: participantDoc?.teamId || null
+    }}>
+      {children}
+    </DraftContext.Provider>
+  );
+};
+
+export const useDraft = () => {
+  const context = useContext(DraftContext);
+  if (!context) throw new Error('useDraft must be used within a DraftProvider');
+  return context;
+};
