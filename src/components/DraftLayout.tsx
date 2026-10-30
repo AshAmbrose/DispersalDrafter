@@ -13,20 +13,25 @@ interface DraftLayoutProps {
 }
 
 function NavContent({ children }: { children: React.ReactNode }) {
-  const { session, isConfiguringDraft, closeConfigureDraft, openConfigureDraft } = useDraft();
+  const { session, participantTeamId, isConfiguringDraft, closeConfigureDraft, openConfigureDraft, isCommissioner } = useDraft();
   const pathname = usePathname();
   const params = useParams();
   const searchParams = useSearchParams();
   
   // Standardized draft ID retrieval
   const draftId = (params?.draftId as string) || searchParams.get('draftId') || (session.id !== 'idle' ? session.id : 'active');
-  const hasDraftCode = searchParams.has('code');
-  const code = searchParams.get('code');
-  const isBoardView = pathname.includes('/board');
-  const isRosterView = pathname.includes('/roster');
-  const isPoolView = pathname.includes('/pool');
-  const isDraftView = pathname === `/draft/${draftId}` && hasDraftCode;
-  const isHomePage = pathname === '/' && !searchParams.has('draftId');
+  const urlCode = searchParams.get('code');
+  const participantTeam = session.teams.find(t => t.id === participantTeamId);
+  const activeCode = urlCode || participantTeam?.draftCode || '';
+  const hasDraftCode = !!activeCode;
+  const code = activeCode;
+
+  const currentPath = pathname || '';
+  const isBoardView = currentPath.includes('/board');
+  const isRosterView = currentPath.includes('/roster');
+  const isPoolView = currentPath.includes('/pool');
+  const isDraftView = (currentPath === `/draft/${draftId}` || currentPath.endsWith(`/${draftId}`)) && hasDraftCode;
+  const isHomePage = currentPath === '/' && !(searchParams?.has('draftId'));
 
   // Calculate active team name based on pick logic to stay in sync with board
   const totalTeams = session.teams.length;
@@ -48,114 +53,139 @@ function NavContent({ children }: { children: React.ReactNode }) {
     activeTeamName = 'Dispersal Draft';
   }
 
-  const handleReturnToDrafts = (e?: React.MouseEvent) => {
-    if (e) e.preventDefault();
+  const isPlayerDrafting = hasDraftCode || (!isCommissioner && session.id !== 'idle');
+
+  const handleReturnToDrafts = () => {
     closeConfigureDraft();
   };
 
+  const navLinks = (
+    <>
+      {!isPlayerDrafting && (
+        <Link
+          href="/"
+          onClick={handleReturnToDrafts}
+          className={cn(
+            "px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 cursor-pointer",
+            isHomePage && !isConfiguringDraft
+              ? "bg-white text-slate-900 shadow-sm border border-slate-200/80"
+              : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+          )}
+          title="Home page listing all drafts"
+        >
+          <Library className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+          <span className="whitespace-nowrap">Drafts Library</span>
+        </Link>
+      )}
+
+      {isConfiguringDraft && !isPlayerDrafting && (
+        <div className="flex items-center gap-1.5 pl-2 pr-2.5 py-1 text-xs font-semibold text-sky-800 bg-sky-50 border border-sky-200 rounded-lg shadow-2xs shrink-0">
+          <Plus className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+          <span className="whitespace-nowrap">Configure Draft</span>
+        </div>
+      )}
+
+      {isPlayerDrafting && !isConfiguringDraft && (
+        <Link
+          href={`/draft/${draftId}?code=${code}`}
+          className={cn(
+            "px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 cursor-pointer",
+            isDraftView
+              ? "bg-white text-slate-900 shadow-sm border border-slate-200/80"
+              : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+          )}
+        >
+          <User className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+          <span className="whitespace-nowrap">My Picks</span>
+        </Link>
+      )}
+
+      {draftId && draftId !== 'active' && !isConfiguringDraft && (
+        <Link
+          href={`/draft/${draftId}/board${hasDraftCode ? `?code=${code}` : ''}`}
+          className={cn(
+            "px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 cursor-pointer",
+            isBoardView
+              ? "bg-white text-slate-900 shadow-sm border border-slate-200/80"
+              : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+          )}
+        >
+          <LayoutDashboard className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+          <span className="whitespace-nowrap">Live Board</span>
+        </Link>
+      )}
+
+      {draftId && draftId !== 'active' && !isConfiguringDraft && (
+        <Link
+          href={`/draft/${draftId}/pool${hasDraftCode ? `?code=${code}` : ''}`}
+          className={cn(
+            "px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 cursor-pointer",
+            isPoolView
+              ? "bg-white text-slate-900 shadow-sm border border-slate-200/80"
+              : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+          )}
+        >
+          <Users className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+          <span className="whitespace-nowrap">Asset Pool</span>
+        </Link>
+      )}
+
+      {isPlayerDrafting && !isConfiguringDraft && (
+        <Link
+          href={`/draft/${draftId}/roster?code=${code}`}
+          className={cn(
+            "px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 cursor-pointer",
+            isRosterView
+              ? "bg-white text-slate-900 shadow-sm border border-slate-200/80"
+              : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+          )}
+        >
+          <ClipboardList className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+          <span className="whitespace-nowrap">Roster</span>
+        </Link>
+      )}
+    </>
+  );
+
   return (
     <div className="min-h-screen bg-slate-50/80 flex flex-col selection:bg-sky-500/20 selection:text-sky-950">
-      {/* Top Bar Contract: Zone 1 (Brand) - Zone 2 (Nav Links) - Zone 3 (Primary Action / State) */}
-      <header className="sticky top-0 z-50 h-16 px-4 md:px-8 flex items-center justify-between gap-8 liquid-glass border-b border-slate-200/80 shadow-[0_4px_20px_rgba(15,23,42,0.03)]">
-        {/* Zone 1: Single text wordmark */}
+      {/* Top Bar: Zone 1 (Brand) - Zone 2 (Nav Links) - Zone 3 (Primary Action / State) */}
+      <header className="sticky top-0 z-50 h-16 px-4 md:px-8 flex items-center justify-between gap-4 md:gap-8 liquid-glass border-b border-slate-200/80 shadow-[0_4px_20px_rgba(15,23,42,0.03)]">
+        {/* Zone 1: Wordmark */}
         <div className="flex items-center gap-3 shrink-0">
-          <Link 
-            href="/" 
-            onClick={handleReturnToDrafts}
-            className="flex items-center gap-2.5 group whitespace-nowrap shrink-0"
-            title="Return to Drafts Library"
-          >
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-500 to-cyan-500 border border-sky-400/40 flex items-center justify-center text-white shadow-[0_2px_10px_rgba(2,132,199,0.25)] group-hover:scale-105 transition-transform shrink-0">
-              <Trophy className="w-4 h-4" />
-            </div>
-            <span className="font-headline font-bold text-base tracking-tight text-slate-900 whitespace-nowrap">
-              Dispersal<span className="text-sky-600 font-semibold">Drafter</span>
-            </span>
-          </Link>
+          {isPlayerDrafting ? (
+            <Link 
+              href={`/draft/${draftId}?code=${code}`} 
+              className="flex items-center gap-2.5 group whitespace-nowrap shrink-0 cursor-pointer"
+              title="Return to My Picks"
+            >
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-500 to-cyan-500 border border-sky-400/40 flex items-center justify-center text-white shadow-[0_2px_10px_rgba(2,132,199,0.25)] group-hover:scale-105 transition-transform shrink-0">
+                <Trophy className="w-4 h-4" />
+              </div>
+              <span className="font-headline font-bold text-base tracking-tight text-slate-900 whitespace-nowrap">
+                Dispersal<span className="text-sky-600 font-semibold">Drafter</span>
+              </span>
+            </Link>
+          ) : (
+            <Link 
+              href="/" 
+              onClick={handleReturnToDrafts}
+              className="flex items-center gap-2.5 group whitespace-nowrap shrink-0 cursor-pointer"
+              title="Return to Drafts Library"
+            >
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-500 to-cyan-500 border border-sky-400/40 flex items-center justify-center text-white shadow-[0_2px_10px_rgba(2,132,199,0.25)] group-hover:scale-105 transition-transform shrink-0">
+                <Trophy className="w-4 h-4" />
+              </div>
+              <span className="font-headline font-bold text-base tracking-tight text-slate-900 whitespace-nowrap">
+                Dispersal<span className="text-sky-600 font-semibold">Drafter</span>
+              </span>
+            </Link>
+          )}
         </div>
 
-        {/* Zone 2: 4-5 single-line nav links */}
+        {/* Zone 2: Desktop 4-5 single-line nav links */}
         <nav className="hidden md:flex items-center gap-1.5 p-1 rounded-xl bg-slate-100/80 border border-slate-200/80 backdrop-blur-md shrink-0">
-          <Link
-            href="/"
-            onClick={handleReturnToDrafts}
-            className={cn(
-              "px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5",
-              isHomePage && !isConfiguringDraft
-                ? "bg-white text-slate-900 shadow-sm border border-slate-200/60"
-                : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
-            )}
-            title="Home page listing all drafts"
-          >
-            <Library className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-            <span className="whitespace-nowrap">Drafts Library</span>
-          </Link>
-
-          {isConfiguringDraft && (
-            <div className="flex items-center gap-1.5 pl-2 pr-2.5 py-1 text-xs font-semibold text-sky-800 bg-sky-50 border border-sky-200 rounded-lg shadow-2xs">
-              <Plus className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-              <span className="whitespace-nowrap">Configure Draft</span>
-            </div>
-          )}
-
-          {draftId && draftId !== 'active' && !isConfiguringDraft && (
-            <Link
-              href={`/draft/${draftId}/board${hasDraftCode ? `?code=${code}` : ''}`}
-              className={cn(
-                "px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5",
-                isBoardView
-                  ? "bg-white text-slate-900 shadow-sm border border-slate-200/60"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
-              )}
-            >
-              <LayoutDashboard className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-              <span className="whitespace-nowrap">Live Board</span>
-            </Link>
-          )}
-
-          {draftId && draftId !== 'active' && !isConfiguringDraft && (
-            <Link
-              href={`/draft/${draftId}/pool${hasDraftCode ? `?code=${code}` : ''}`}
-              className={cn(
-                "px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5",
-                isPoolView
-                  ? "bg-white text-slate-900 shadow-sm border border-slate-200/60"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
-              )}
-            >
-              <Users className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-              <span className="whitespace-nowrap">Asset Pool</span>
-            </Link>
-          )}
-
-          {hasDraftCode && !isConfiguringDraft && (
-            <>
-              <Link
-                href={`/draft/${draftId}?code=${code}`}
-                className={cn(
-                  "px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5",
-                  isDraftView
-                    ? "bg-white text-slate-900 shadow-sm border border-slate-200/60"
-                    : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
-                )}
-              >
-                <User className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                <span className="whitespace-nowrap">My Picks</span>
-              </Link>
-              <Link
-                href={`/draft/${draftId}/roster?code=${code}`}
-                className={cn(
-                  "px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5",
-                  isRosterView
-                    ? "bg-white text-slate-900 shadow-sm border border-slate-200/60"
-                    : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
-                )}
-              >
-                <ClipboardList className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                <span className="whitespace-nowrap">Roster</span>
-              </Link>
-            </>
-          )}
+          {navLinks}
         </nav>
 
         {/* Zone 3: 1 primary action or status widget */}
@@ -185,7 +215,7 @@ function NavContent({ children }: { children: React.ReactNode }) {
                 Pick #{Math.min(pickIndex, totalPicks || 1)}
               </div>
             </div>
-          ) : (
+          ) : !isPlayerDrafting ? (
             <Button
               size="sm"
               onClick={() => openConfigureDraft()}
@@ -194,9 +224,14 @@ function NavContent({ children }: { children: React.ReactNode }) {
               <Plus className="w-3.5 h-3.5 shrink-0" />
               <span className="whitespace-nowrap">New Draft</span>
             </Button>
-          )}
+          ) : null}
         </div>
       </header>
+
+      {/* Sub-header Navigation Strip for Mobile/Tablet/Iframe Viewports */}
+      <nav className="md:hidden flex items-center gap-1.5 px-4 py-2 bg-slate-100/95 border-b border-slate-200/80 overflow-x-auto scrollbar-none sticky top-16 z-40 backdrop-blur-md shrink-0 shadow-2xs">
+        {navLinks}
+      </nav>
 
       {/* Main Content Viewport */}
       <main className="flex-1 overflow-auto">

@@ -1,7 +1,6 @@
 import type {NextConfig} from 'next';
 
 const nextConfig: NextConfig = {
-  output: "standalone",
   /* config options here */
   typescript: {
     ignoreBuildErrors: true,
@@ -37,7 +36,8 @@ const nextConfig: NextConfig = {
     '**.cloudworkstations.dev',
     '*.cloudworkstations.dev',
     'localhost',
-  ]
+  ],
+  devIndicators: false,
 };
 
 export default nextConfig;

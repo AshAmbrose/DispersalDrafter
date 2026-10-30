@@ -161,7 +161,8 @@ function PageContent() {
     getCurrentDraftingTeamId,
     isConfiguringDraft,
     openConfigureDraft,
-    closeConfigureDraft
+    closeConfigureDraft,
+    isCommissioner
   } = useDraft();
   
   const [mounted, setMounted] = useState(false);
@@ -185,6 +186,13 @@ function PageContent() {
       document.body.style.pointerEvents = 'auto';
     }
   }, [session.id]);
+
+  // Protect commissioner dashboard from non-commissioner players
+  useEffect(() => {
+    if (mounted && session.id !== 'idle' && !isCommissioner && !isLoading) {
+      router.replace(`/draft/${session.id}/board`);
+    }
+  }, [mounted, session.id, isCommissioner, isLoading, router]);
 
   const handleStagePool = (players: Player[]) => {
     setStagedPlayers(players);
@@ -555,7 +563,13 @@ function PageContent() {
                         <div className="flex items-start justify-between gap-3">
                           <div 
                             className="cursor-pointer flex-1 space-y-1"
-                            onClick={() => router.push(`/?draftId=${draft.id}`)}
+                            onClick={() => {
+                              if (isOwner) {
+                                router.push(`/?draftId=${draft.id}`);
+                              } else {
+                                router.push(`/draft/${draft.id}/board`);
+                              }
+                            }}
                           >
                             <h3 className="text-sm font-bold text-slate-900 group-hover:text-sky-700 transition-colors line-clamp-1">
                               {draft.name}

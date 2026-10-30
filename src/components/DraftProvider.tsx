@@ -45,6 +45,7 @@ interface DraftContextType {
   claimTeam: (draftCode: string) => Promise<string | null>;
   isLoading: boolean;
   participantTeamId: string | null;
+  isCommissioner: boolean;
   isConfiguringDraft: boolean;
   setIsConfiguringDraft: (val: boolean) => void;
   openConfigureDraft: () => void;
@@ -203,7 +204,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return session.teams[relativePick]?.id || null;
   }, [session]);
 
-  const claimTeam = async (code: string): Promise<string | null> => {
+  const claimTeam = useCallback(async (code: string): Promise<string | null> => {
     if (!user?.uid || !draftIdFromUrl || draftIdFromUrl === 'active') return null;
     
     const matchingTeam = teams?.find(t => t.draftCode === code);
@@ -227,7 +228,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
 
     return matchingTeam.id;
-  };
+  }, [user?.uid, draftIdFromUrl, teams, db, draftDoc?.creatorId]);
 
   const skipPick = useCallback((teamId: string) => {
     if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid || !session.id) return;
@@ -304,7 +305,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [session.currentPickIndex, session.players, session.id, draftIdFromUrl, getCurrentDraftingTeamId, skipPick]);
 
-  const initializeDraft = async (playersList: Player[], teamCount: number, rounds: number, name: string, email: string, webhookUrl: string): Promise<string> => {
+  const initializeDraft = useCallback(async (playersList: Player[], teamCount: number, rounds: number, name: string, email: string, webhookUrl: string): Promise<string> => {
     if (!user?.uid) throw new Error("Initializing secure session...");
 
     const batch = writeBatch(db);
@@ -372,18 +373,18 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     
     return dId;
-  };
+  }, [user?.uid, db]);
 
-  const updateTeamName = (teamId: string, newName: string) => {
+  const updateTeamName = useCallback((teamId: string, newName: string) => {
     if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid) return;
     const teamRef = doc(db, 'drafts', draftIdFromUrl, 'teams', teamId);
     updateDocumentNonBlocking(teamRef, { 
       name: newName,
       updatedAt: new Date().toISOString()
     });
-  };
+  }, [draftIdFromUrl, user?.uid, db]);
 
-  const rollbackToPick = async (targetPickIndex: number) => {
+  const rollbackToPick = useCallback(async (targetPickIndex: number) => {
     if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid) return;
 
     const batch = writeBatch(db);
@@ -414,9 +415,9 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       console.error("Error during draft rollback:", e);
       toast({ variant: "destructive", title: "Rollback Failed", description: "Insufficient permissions." });
     }
-  };
+  }, [draftIdFromUrl, user?.uid, db, session.picks, toast]);
 
-  const draftPlayer = (playerId: string, teamId: string) => {
+  const draftPlayer = useCallback((playerId: string, teamId: string) => {
     if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid || !session.id) return;
     
     const draftingNowId = getCurrentDraftingTeamId();
@@ -501,14 +502,9 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         console.error("Error sending draft summary update after pick:", err);
       });
     }
-  };
+  }, [draftIdFromUrl, user?.uid, session, getCurrentDraftingTeamId, db, draftDoc?.creatorId, draftDoc?.members, toast]);
 
-  const resetSession = async () => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active') return;
-    await deleteDraft(draftIdFromUrl);
-  };
-
-  const deleteDraft = async (dId: string) => {
+  const deleteDraft = useCallback(async (dId: string) => {
     if (!user?.uid) return;
     try {
       if (typeof document !== 'undefined') {
@@ -527,28 +523,68 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         document.body.style.pointerEvents = 'auto';
       }
     }
-  };
+  }, [user?.uid, draftIdFromUrl, router, db, toast]);
+
+  const resetSession = useCallback(async () => {
+    if (!draftIdFromUrl || draftIdFromUrl === 'active') return;
+    await deleteDraft(draftIdFromUrl);
+  }, [draftIdFromUrl, deleteDraft]);
+
+  const isCommissioner = useMemo(() => {
+    if (!draftIdFromUrl || draftIdFromUrl === 'active') return true;
+    if (!draftDoc) return true;
+    if (!user?.uid) return false;
+    return draftDoc.creatorId === user.uid || draftDoc.members?.[user.uid] === 'owner';
+  }, [draftIdFromUrl, draftDoc, user?.uid]);
+
+  const contextValue = useMemo(() => ({
+    session, 
+    myDrafts,
+    draftPlayer, 
+    skipPick,
+    updateTeamName,
+    initializeDraft, 
+    resetSession, 
+    deleteDraft,
+    rollbackToPick,
+    getCurrentDraftingTeamId,
+    claimTeam,
+    isLoading: isDraftLoading || isPlayersLoading || isTeamsLoading || isPicksLoading || isUserLoading || isParticipantLoading || isMyDraftsLoading,
+    participantTeamId: participantDoc?.teamId || null,
+    isCommissioner,
+    isConfiguringDraft,
+    setIsConfiguringDraft,
+    openConfigureDraft,
+    closeConfigureDraft
+  }), [
+    session,
+    myDrafts,
+    draftPlayer,
+    skipPick,
+    updateTeamName,
+    initializeDraft,
+    resetSession,
+    deleteDraft,
+    rollbackToPick,
+    getCurrentDraftingTeamId,
+    claimTeam,
+    isDraftLoading,
+    isPlayersLoading,
+    isTeamsLoading,
+    isPicksLoading,
+    isUserLoading,
+    isParticipantLoading,
+    isMyDraftsLoading,
+    participantDoc?.teamId,
+    isCommissioner,
+    isConfiguringDraft,
+    setIsConfiguringDraft,
+    openConfigureDraft,
+    closeConfigureDraft
+  ]);
 
   return (
-    <DraftContext.Provider value={{ 
-      session, 
-      myDrafts,
-      draftPlayer, 
-      skipPick,
-      updateTeamName,
-      initializeDraft, 
-      resetSession, 
-      deleteDraft,
-      rollbackToPick,
-      getCurrentDraftingTeamId,
-      claimTeam,
-      isLoading: isDraftLoading || isPlayersLoading || isTeamsLoading || isPicksLoading || isUserLoading || isParticipantLoading || isMyDraftsLoading,
-      participantTeamId: participantDoc?.teamId || null,
-      isConfiguringDraft,
-      setIsConfiguringDraft,
-      openConfigureDraft,
-      closeConfigureDraft
-    }}>
+    <DraftContext.Provider value={contextValue}>
       {children}
     </DraftContext.Provider>
   );

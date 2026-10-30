@@ -6,6 +6,37 @@ import { cn } from '@/lib/utils';
 import { Position } from '@/lib/types';
 import { ScrollArea } from '@/components/ui/scroll-area';
 
+const getPositionTileStyle = (pos: Position) => {
+  switch (pos) {
+    case 'QB': 
+      return 'bg-sky-100/60 hover:bg-sky-100/85 border-sky-200/80 text-sky-950';
+    case 'RB': 
+      return 'bg-emerald-100/60 hover:bg-emerald-100/85 border-emerald-200/80 text-emerald-950';
+    case 'WR': 
+      return 'bg-amber-100/60 hover:bg-amber-100/85 border-amber-200/80 text-amber-950';
+    case 'TE': 
+      return 'bg-violet-100/60 hover:bg-violet-100/85 border-violet-200/80 text-violet-950';
+    case 'DEF': 
+      return 'bg-rose-100/60 hover:bg-rose-100/85 border-rose-200/80 text-rose-950';
+    case 'PICK': 
+      return 'bg-orange-100/60 hover:bg-orange-100/85 border-orange-200/80 text-orange-950';
+    default: 
+      return 'bg-slate-100/60 hover:bg-slate-100/85 border-slate-200/80 text-slate-950';
+  }
+};
+
+const getPositionBadgeStyle = (pos: Position) => {
+  switch (pos) {
+    case 'QB': return 'text-sky-800 bg-white/80 border-sky-300 shadow-2xs';
+    case 'RB': return 'text-emerald-800 bg-white/80 border-emerald-300 shadow-2xs';
+    case 'WR': return 'text-amber-900 bg-white/80 border-amber-300 shadow-2xs';
+    case 'TE': return 'text-violet-800 bg-white/80 border-violet-300 shadow-2xs';
+    case 'DEF': return 'text-rose-800 bg-white/80 border-rose-300 shadow-2xs';
+    case 'PICK': return 'text-orange-900 bg-white/80 border-orange-300 shadow-2xs';
+    default: return 'text-slate-700 bg-white/80 border-slate-300 shadow-2xs';
+  }
+};
+
 const getPositionStyle = (pos: Position) => {
   switch (pos) {
     case 'QB': return 'text-sky-700 bg-sky-50 border-sky-200';
@@ -88,6 +119,7 @@ export const DraftBoard: React.FC = () => {
                       "flex-1 min-w-[170px] p-3 border-r border-slate-200/60 relative group transition-all min-h-[76px] flex flex-col justify-center",
                       isCurrent && "bg-sky-50/90 border-2 border-sky-500 shadow-sm z-0",
                       isPass && "bg-rose-50/50",
+                      player && !isCurrent && getPositionTileStyle(player.position),
                       !pick && !isCurrent && "bg-white/40"
                     )}
                   >
@@ -103,12 +135,12 @@ export const DraftBoard: React.FC = () => {
                     ) : player ? (
                       <div className="flex flex-col gap-1 pr-4">
                         <div className="flex items-center gap-1.5">
-                          <span className={cn("text-[9px] font-mono font-bold px-1.5 py-0.2 rounded border whitespace-nowrap shrink-0", getPositionStyle(player.position))}>
+                          <span className={cn("text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0", getPositionBadgeStyle(player.position))}>
                             {player.position}
                           </span>
-                          <span className="text-[10px] text-slate-400 font-mono whitespace-nowrap">Rank #{player.rank}</span>
+                          <span className="text-[10px] text-slate-500 font-mono whitespace-nowrap">Rank #{player.rank}</span>
                         </div>
-                        <div className="font-semibold text-xs text-slate-900 line-clamp-1 leading-tight group-hover:text-sky-700 transition-colors whitespace-nowrap truncate" title={player.name}>
+                        <div className="font-semibold text-xs text-slate-900 line-clamp-1 leading-tight group-hover:text-slate-950 transition-colors whitespace-nowrap truncate" title={player.name}>
                           {player.name}
                         </div>
                       </div>
@@ -167,6 +199,7 @@ export const DraftBoard: React.FC = () => {
                           "p-3.5 flex items-center justify-between gap-3 transition-colors",
                           isCurrent && "bg-sky-50 border-y border-sky-300",
                           isPass && "bg-rose-50/50",
+                          player && !isCurrent && getPositionTileStyle(player.position),
                           !pick && !isCurrent && "bg-white"
                         )}
                       >
@@ -196,7 +229,7 @@ export const DraftBoard: React.FC = () => {
                         </div>
 
                         {player && (
-                          <span className={cn("text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 whitespace-nowrap", getPositionStyle(player.position))}>
+                          <span className={cn("text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 whitespace-nowrap", getPositionBadgeStyle(player.position))}>
                             {player.position}
                           </span>
                         )}

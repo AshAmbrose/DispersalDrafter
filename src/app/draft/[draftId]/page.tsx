@@ -1,6 +1,6 @@
 "use client"
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useDraft } from '@/components/DraftProvider';
 import { DraftLayout } from '@/components/DraftLayout';
@@ -21,20 +21,27 @@ function DraftContent() {
     setMounted(true);
   }, []);
 
-  // Sync the participant record if the URL code implies a different team than currently stored
+  const claimedCodeRef = useRef<string>('');
+
+  // Sync the participant record once if the URL code implies a different team than currently stored
   useEffect(() => {
-    if (!mounted || !draftCode || isLoading || isClaiming) return;
+    if (!mounted || !draftCode || isLoading) return;
+    if (claimedCodeRef.current === draftCode) return;
 
     const urlTeam = session.teams.find(t => t.draftCode === draftCode);
     if (urlTeam && participantTeamId !== urlTeam.id) {
+      claimedCodeRef.current = draftCode;
       setIsClaiming(true);
       claimTeam(draftCode)
         .catch((err) => {
           console.error("Failed to claim team from draft code:", err);
+          claimedCodeRef.current = '';
         })
-        .finally(() => setIsClaiming(false));
+        .finally(() => {
+          setIsClaiming(false);
+        });
     }
-  }, [mounted, draftCode, participantTeamId, isLoading, isClaiming, claimTeam, session.teams]);
+  }, [mounted, draftCode, participantTeamId, isLoading, claimTeam, session.teams]);
 
   // Determine which team to show. Priority: URL Code > Stored Participant ID
   const urlTeam = session.teams.find(t => t.draftCode === draftCode);

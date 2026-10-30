@@ -6,6 +6,7 @@ import { DraftBoard } from '@/components/DraftBoard';
 import { LayoutDashboard, TrendingUp, Clock, Loader2 } from "lucide-react";
 import { useDraft } from '@/components/DraftProvider';
 import Link from 'next/link';
+import { useSearchParams, useParams } from 'next/navigation';
 
 function PickTimer({ startTime }: { startTime: string | null }) {
   const [elapsed, setElapsed] = useState<string>("00:00");
@@ -47,7 +48,13 @@ function PickTimer({ startTime }: { startTime: string | null }) {
 }
 
 export default function DraftBoardPage() {
-  const { session, isLoading } = useDraft();
+  const { session, isLoading, participantTeamId } = useDraft();
+  const searchParams = useSearchParams();
+  const params = useParams();
+  const draftId = (params?.draftId as string) || session.id;
+  const urlCode = searchParams.get('code');
+  const participantTeam = session.teams.find(t => t.id === participantTeamId);
+  const code = urlCode || participantTeam?.draftCode || '';
   
   if (isLoading && session.id === 'idle') {
     return (
@@ -74,7 +81,11 @@ export default function DraftBoardPage() {
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div>
             <div className="text-[11px] font-semibold text-sky-700 uppercase tracking-wider mb-1 flex items-center gap-1.5 whitespace-nowrap">
-              <Link href="/" className="hover:text-slate-900 transition-colors">Drafts</Link>
+              {code ? (
+                <Link href={`/draft/${draftId}?code=${code}`} className="hover:text-slate-900 transition-colors">My Picks</Link>
+              ) : (
+                <Link href="/" className="hover:text-slate-900 transition-colors">Drafts</Link>
+              )}
               <span className="text-slate-300">/</span>
               <span>Live League Board</span>
             </div>
