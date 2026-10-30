@@ -31,12 +31,19 @@ import {
   Trash2,
   Monitor,
   ExternalLink,
-  ArrowRight
+  ArrowRight,
+  ArrowLeft,
+  Sparkles,
+  Camera,
+  CheckCircle2,
+  RefreshCw,
+  Info
 } from "lucide-react";
 import Link from 'next/link';
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useDraft } from '@/components/DraftProvider';
 import { Player, Position, VALID_POSITIONS, Team } from '@/lib/types';
+import { ScreenshotRosterImporter } from '@/components/ScreenshotRosterImporter';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useToast } from "@/hooks/use-toast";
 import { cn } from '@/lib/utils';
@@ -143,25 +150,86 @@ function PageContent() {
   const { toast } = useToast();
   const db = useFirestore();
   const { user } = useUser();
-  const { initializeDraft, resetSession, deleteDraft, rollbackToPick, session, myDrafts, isLoading, getCurrentDraftingTeamId } = useDraft();
+  const { 
+    initializeDraft, 
+    resetSession, 
+    deleteDraft, 
+    rollbackToPick, 
+    session, 
+    myDrafts, 
+    isLoading, 
+    getCurrentDraftingTeamId,
+    isConfiguringDraft,
+    openConfigureDraft,
+    closeConfigureDraft
+  } = useDraft();
   
   const [mounted, setMounted] = useState(false);
-  const [draftName, setDraftName] = useState('2024 Dynasty Dispersal');
+  const [draftName, setDraftName] = useState('Dispersal Draft');
   const [commEmail, setCommEmail] = useState('');
-  const [webhookUrl, setWebhookUrl] = useState('');
-  const [teamCount, setTeamCount] = useState(12);
-  const [rounds, setRounds] = useState(15);
+  const [teamCount, setTeamCount] = useState(4);
+  const [rounds, setRounds] = useState(12);
+  const [stagedPlayers, setStagedPlayers] = useState<Player[] | null>(null);
+  const [isManualRounds, setIsManualRounds] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [isExporting, setIsExporting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [showSetup, setShowSetup] = useState(false);
+  const [importMethod, setImportMethod] = useState<'screenshot' | 'csv'>('screenshot');
   const [draftToDelete, setDraftToDelete] = useState<{ id: string; name: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setMounted(true);
-  }, []);
+    if (typeof document !== 'undefined') {
+      document.body.style.pointerEvents = 'auto';
+    }
+  }, [session.id]);
+
+  const handleStagePool = (players: Player[]) => {
+    setStagedPlayers(players);
+    setError(null);
+    if (!isManualRounds) {
+      const autoRounds = Math.max(1, Math.floor(players.length / Math.max(1, teamCount)));
+      setRounds(autoRounds);
+    }
+  };
+
+  const handleTeamCountChange = (val: number) => {
+    const newTeamCount = Math.max(1, val);
+    setTeamCount(newTeamCount);
+    if (!isManualRounds && stagedPlayers && stagedPlayers.length > 0) {
+      const autoRounds = Math.max(1, Math.floor(stagedPlayers.length / newTeamCount));
+      setRounds(autoRounds);
+    }
+  };
+
+  const handleLaunchDraft = async () => {
+    if (!stagedPlayers || stagedPlayers.length === 0) {
+      setError("Please provide a valid player pool before launching.");
+      return;
+    }
+    setIsImporting(true);
+    setError(null);
+    try {
+      const draftId = await initializeDraft(
+        stagedPlayers, 
+        teamCount, 
+        rounds, 
+        draftName || 'Dispersal Draft', 
+        commEmail, 
+        ''
+      );
+      setIsImporting(false);
+      setStagedPlayers(null);
+      closeConfigureDraft();
+      router.push(`/?draftId=${draftId}`);
+    } catch (err: any) {
+      console.error("Draft initialization failed:", err);
+      setError(`Initialization failed: ${err.message}`);
+      setIsImporting(false);
+    }
+  };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -247,16 +315,8 @@ function PageContent() {
           return;
         }
 
-        try {
-          const draftId = await initializeDraft(validPlayers, teamCount, rounds, draftName, commEmail, webhookUrl);
-          setIsImporting(false);
-          setShowSetup(false);
-          router.push(`/?draftId=${draftId}`);
-        } catch (err: any) {
-          console.error("Draft initialization failed:", err);
-          setError(`Initialization failed: ${err.message}`);
-          setIsImporting(false);
-        }
+        handleStagePool(validPlayers);
+        setIsImporting(false);
       },
       error: (err) => {
         console.error("CSV parsing error:", err);
@@ -364,16 +424,37 @@ function PageContent() {
           
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
             <div className="space-y-1.5">
-              <div className="text-xs font-semibold tracking-wider text-sky-700 uppercase flex items-center gap-2">
-                <span>Dynasty Fantasy Dispersal Platform</span>
-              </div>
+              {isConfiguringDraft ? (
+                <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-sky-700">
+                  <button 
+                    onClick={closeConfigureDraft}
+                    className="inline-flex items-center gap-1 text-slate-500 hover:text-sky-700 transition-colors uppercase cursor-pointer"
+                    title="Return to Drafts Library"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>All Drafts</span>
+                  </button>
+                  <span className="text-slate-300">/</span>
+                  <span className="uppercase text-sky-700 font-bold">Configure Dispersal</span>
+                </div>
+              ) : (
+                <div className="text-xs font-semibold tracking-wider text-sky-700 uppercase flex items-center gap-2">
+                  <span>Dynasty Fantasy Dispersal Platform</span>
+                </div>
+              )}
               <h1 className="text-2xl md:text-3xl font-headline font-black text-slate-900 tracking-tight">
-                {isSessionActive ? session.title : "Dispersal Draft Control"}
+                {isSessionActive 
+                  ? session.title 
+                  : isConfiguringDraft 
+                    ? "Configure New Dispersal Draft" 
+                    : "Dispersal Draft Control"}
               </h1>
               <p className="text-slate-600 text-xs md:text-sm font-normal max-w-2xl leading-relaxed">
                 {isSessionActive 
                   ? "Multi-owner turn-based drafting with automated commissioner alerts and real-time board sync."
-                  : "Organize dynasty dispersal drafts, re-allocations, and supplemental asset selection with live links and auto-clock tracking."}
+                  : isConfiguringDraft
+                    ? "Configure team count, rounds, draft parameters, and upload or paste player pool rosters."
+                    : "Organize dynasty dispersal drafts, re-allocations, and supplemental asset selection with live links and auto-clock tracking."}
               </p>
             </div>
 
@@ -409,9 +490,19 @@ function PageContent() {
                     </Link>
                   </Button>
                 </>
+              ) : isConfiguringDraft ? (
+                <Button
+                  onClick={closeConfigureDraft}
+                  size="sm"
+                  variant="outline"
+                  className="liquid-glass hover:bg-white text-slate-800 border-slate-300 font-bold text-xs h-9 px-4 rounded-xl shadow-xs whitespace-nowrap shrink-0 transition-all gap-1.5"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                  <span className="whitespace-nowrap">Back to Drafts List</span>
+                </Button>
               ) : (
                 <Button
-                  onClick={() => setShowSetup(true)}
+                  onClick={openConfigureDraft}
                   size="sm"
                   className="bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs h-9 px-4 rounded-xl shadow-[0_2px_10px_rgba(2,132,199,0.25)] whitespace-nowrap shrink-0 transition-all gap-1.5"
                 >
@@ -432,7 +523,7 @@ function PageContent() {
         ) : !isSessionActive ? (
           <div className="space-y-8">
             {/* Active Drafts Library Grid */}
-            {myDrafts && myDrafts.length > 0 && !showSetup && (
+            {myDrafts && myDrafts.length > 0 && !isConfiguringDraft && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <div>
@@ -443,7 +534,7 @@ function PageContent() {
                     <p className="text-xs text-slate-500">Select an existing dispersal draft or launch a new one.</p>
                   </div>
                   <Button 
-                    onClick={() => setShowSetup(true)} 
+                    onClick={openConfigureDraft} 
                     size="sm"
                     variant="outline" 
                     className="liquid-glass hover:bg-white text-slate-800 border-slate-200/90 gap-1.5 text-xs h-8 whitespace-nowrap shrink-0"
@@ -535,91 +626,291 @@ function PageContent() {
               </div>
             )}
 
+            {/* Empty Drafts State if user has 0 drafts and not configuring */}
+            {myDrafts && myDrafts.length === 0 && !isConfiguringDraft && (
+              <div className="liquid-glass rounded-2xl p-12 text-center border border-slate-200/90 space-y-4 shadow-sm">
+                <div className="w-12 h-12 rounded-2xl bg-sky-50 border border-sky-200 mx-auto flex items-center justify-center text-sky-600 shadow-xs">
+                  <Library className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="font-bold text-base text-slate-900">No Drafts Found</h3>
+                  <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                    You haven&apos;t created or joined any dispersal drafts yet. Configure your first draft to get started.
+                  </p>
+                </div>
+                <Button 
+                  onClick={openConfigureDraft}
+                  size="sm"
+                  className="bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs h-9 px-4 rounded-xl shadow-[0_2px_10px_rgba(2,132,199,0.25)] gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Configure First Draft</span>
+                </Button>
+              </div>
+            )}
+
             {/* Setup & Import Panel */}
-            {(!myDrafts || myDrafts.length === 0 || showSetup) && (
+            {isConfiguringDraft && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2 liquid-glass rounded-2xl p-6 md:p-8 border border-slate-200/90 space-y-6 shadow-sm">
-                  <div className="border-b border-slate-200/80 pb-4 flex items-center justify-between">
+                  {/* Step Header */}
+                  <div className="border-b border-slate-200/80 pb-4 flex items-center justify-between gap-4">
                     <div>
-                      <div className="text-[11px] font-semibold text-sky-700 uppercase tracking-wider mb-1">01. League Parameters</div>
-                      <h2 className="text-lg font-bold text-slate-900">Create New Dispersal Draft</h2>
-                      <p className="text-xs text-slate-500">Configure team count, rounds, and upload your CSV player pool.</p>
+                      <div className="text-[11px] font-semibold text-sky-700 uppercase tracking-wider mb-1">
+                        {!stagedPlayers ? "01. Asset Pool Ingestion" : "02. League Setup & Auto-Sized Picks"}
+                      </div>
+                      <h2 className="text-lg font-bold text-slate-900">
+                        {!stagedPlayers ? "Build Your Dispersal Player Pool" : "Configure Teams & Launch Draft"}
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        {!stagedPlayers 
+                          ? "Add your player pool first via AI roster screenshots or CSV spreadsheet. Team count in the next step will auto-determine the draft rounds."
+                          : `Pool confirmed with ${stagedPlayers.length} verified assets. Set your team count to automatically calculate exact rounds.`}
+                      </p>
                     </div>
-                    {myDrafts && myDrafts.length > 0 && (
-                      <Button variant="ghost" size="sm" onClick={() => setShowSetup(false)} className="text-xs text-slate-500 hover:text-slate-900 whitespace-nowrap shrink-0">
-                        Cancel
-                      </Button>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold text-slate-700">Draft Name</Label>
-                      <Input 
-                        placeholder="e.g. 2024 Dynasty Dispersal" 
-                        value={draftName} 
-                        onChange={(e) => setDraftName(e.target.value)} 
-                        className="liquid-glass-input text-slate-900 text-xs h-9 rounded-xl"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold text-slate-700">Webhook URL (Discord / Slack)</Label>
-                      <Input 
-                        placeholder="https://discord.com/api/webhooks/..." 
-                        value={webhookUrl} 
-                        onChange={(e) => setWebhookUrl(e.target.value)} 
-                        className="liquid-glass-input text-slate-900 text-xs h-9 rounded-xl"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold text-slate-700">Number of Teams</Label>
-                      <Input 
-                        type="number" 
-                        min={1} 
-                        value={teamCount} 
-                        onChange={(e) => setTeamCount(parseInt(e.target.value) || 1)} 
-                        className="liquid-glass-input text-slate-900 text-xs h-9 rounded-xl font-mono tabular-nums" 
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold text-slate-700">Rounds per Team</Label>
-                      <Input 
-                        type="number" 
-                        min={1} 
-                        value={rounds} 
-                        onChange={(e) => setRounds(parseInt(e.target.value) || 1)} 
-                        className="liquid-glass-input text-slate-900 text-xs h-9 rounded-xl font-mono tabular-nums" 
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2 pt-2">
-                    <Label className="text-xs font-semibold text-slate-700">02. Asset Pool (CSV File)</Label>
-                    <div 
-                      onClick={() => fileInputRef.current?.click()}
-                      className="liquid-glass border-2 border-dashed border-slate-300 hover:border-sky-500/60 rounded-2xl p-8 flex flex-col items-center justify-center gap-3 cursor-pointer transition-all hover:bg-slate-50/80 group"
+                    <Button 
+                      variant="outline" 
+                      size="sm" 
+                      onClick={closeConfigureDraft} 
+                      className="liquid-glass hover:bg-white text-slate-700 border-slate-200 text-xs h-8 gap-1.5 whitespace-nowrap shrink-0"
                     >
-                      <input 
-                        type="file" 
-                        accept=".csv" 
-                        className="hidden" 
-                        ref={fileInputRef}
-                        onChange={handleFileUpload}
-                        disabled={isImporting}
-                      />
-                      {isImporting ? (
-                        <Loader2 className="w-8 h-8 text-sky-600 animate-spin" />
+                      <ArrowLeft className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span>Back to Drafts List</span>
+                    </Button>
+                  </div>
+
+                  {!stagedPlayers ? (
+                    /* STEP 1: POOL INGESTION FIRST */
+                    <div className="space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-2">
+                        <Label className="text-xs font-semibold text-slate-700">Choose Ingestion Method</Label>
+                        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/80">
+                          <button
+                            type="button"
+                            onClick={() => setImportMethod('screenshot')}
+                            className={`px-3 py-1 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                              importMethod === 'screenshot'
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                            <span>Roster Screenshots (AI)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setImportMethod('csv')}
+                            className={`px-3 py-1 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                              importMethod === 'csv'
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <FileSpreadsheet className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                            <span>CSV Spreadsheet</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {importMethod === 'screenshot' ? (
+                        <ScreenshotRosterImporter
+                          onConfirmPool={handleStagePool}
+                          onCancel={closeConfigureDraft}
+                        />
                       ) : (
-                        <div className="w-10 h-10 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-600 group-hover:scale-105 transition-transform shrink-0">
-                          <Upload className="w-5 h-5 shrink-0" />
+                        <div 
+                          onClick={() => fileInputRef.current?.click()}
+                          className="liquid-glass border-2 border-dashed border-slate-300 hover:border-sky-500/60 rounded-2xl p-8 flex flex-col items-center justify-center gap-3 cursor-pointer transition-all hover:bg-slate-50/80 group"
+                        >
+                          <input 
+                            type="file" 
+                            accept=".csv" 
+                            className="hidden" 
+                            ref={fileInputRef}
+                            onChange={handleFileUpload}
+                            disabled={isImporting}
+                          />
+                          {isImporting ? (
+                            <Loader2 className="w-8 h-8 text-sky-600 animate-spin" />
+                          ) : (
+                            <div className="w-10 h-10 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-600 group-hover:scale-105 transition-transform shrink-0">
+                              <Upload className="w-5 h-5 shrink-0" />
+                            </div>
+                          )}
+                          <div className="text-center space-y-0.5">
+                            <p className="font-bold text-sm text-slate-900">Click to Select CSV File</p>
+                            <p className="text-xs text-slate-500">Upload players and rookie draft picks to generate league pool</p>
+                          </div>
                         </div>
                       )}
-                      <div className="text-center space-y-0.5">
-                        <p className="font-bold text-sm text-slate-900">Click to Select CSV File</p>
-                        <p className="text-xs text-slate-500">Upload players and rookie draft picks to generate league pool</p>
+                    </div>
+                  ) : (
+                    /* STEP 2: CONFIGURE LEAGUE & AUTO-DETERMINE PICKS */
+                    <div className="space-y-6">
+                      {/* Staged Pool Summary Banner */}
+                      <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-bold text-sky-900 flex items-center gap-2">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span>Asset Pool Confirmed: {stagedPlayers.length} Items</span>
+                          </div>
+                          <p className="text-[11px] text-sky-700">
+                            Players and draft picks are staged and ready. Set the team count below to auto-determine rounds.
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setStagedPlayers(null)}
+                          className="text-xs h-7 px-3 bg-white hover:bg-sky-100 text-sky-800 border-sky-300 whitespace-nowrap shrink-0 gap-1.5"
+                        >
+                          <RefreshCw className="w-3 h-3 text-sky-600" />
+                          <span>Change Asset Pool</span>
+                        </Button>
+                      </div>
+
+                      {/* League Parameters Form */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="space-y-1.5 md:col-span-2">
+                          <Label className="text-xs font-semibold text-slate-700">Draft Name</Label>
+                          <Input 
+                            placeholder="Dispersal Draft" 
+                            value={draftName} 
+                            onChange={(e) => setDraftName(e.target.value)} 
+                            className="liquid-glass-input text-slate-900 text-xs h-9 rounded-xl"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold text-slate-700">Number of Teams</Label>
+                          <Input 
+                            type="number" 
+                            min={1} 
+                            max={32}
+                            value={teamCount} 
+                            onChange={(e) => handleTeamCountChange(parseInt(e.target.value) || 1)} 
+                            className="liquid-glass-input text-slate-900 text-xs h-9 rounded-xl font-mono tabular-nums" 
+                          />
+                          <p className="text-[10px] text-slate-500">Typical dispersal drafts have 2 to 6 teams.</p>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <Label className="text-xs font-semibold text-slate-700">Rounds per Team</Label>
+                            <span className="text-[10px] font-semibold text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded border border-sky-200">
+                              {isManualRounds ? "Manual Override" : "Auto-Calculated"}
+                            </span>
+                          </div>
+                          <Input 
+                            type="number" 
+                            min={1} 
+                            disabled={!isManualRounds}
+                            value={rounds} 
+                            onChange={(e) => setRounds(parseInt(e.target.value) || 1)} 
+                            className={`liquid-glass-input text-slate-900 text-xs h-9 rounded-xl font-mono tabular-nums ${
+                              !isManualRounds ? "bg-slate-100 text-slate-600 cursor-not-allowed" : ""
+                            }`} 
+                          />
+                          <div className="flex items-center gap-1.5 pt-1">
+                            <input 
+                              type="checkbox"
+                              id="toggle-manual-rounds"
+                              checked={isManualRounds}
+                              onChange={(e) => {
+                                setIsManualRounds(e.target.checked);
+                                if (!e.target.checked && stagedPlayers) {
+                                  setRounds(Math.max(1, Math.floor(stagedPlayers.length / Math.max(1, teamCount))));
+                                }
+                              }}
+                              className="rounded border-slate-300 text-sky-600 focus:ring-sky-500 h-3.5 w-3.5"
+                            />
+                            <label htmlFor="toggle-manual-rounds" className="text-[11px] text-slate-600 cursor-pointer">
+                              Customize rounds manually
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Auto-Calculated Pool Allocation Card */}
+                      {stagedPlayers && (
+                        <div className="rounded-xl border border-slate-200/90 bg-white/70 p-4 space-y-3 shadow-xs">
+                          <div className="text-xs font-bold text-slate-900 flex items-center justify-between">
+                            <span>Draft Allocation Summary</span>
+                            <span className="text-sky-700 font-mono text-[11px]">Snake Format</span>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                            <div className="p-2 rounded-lg bg-slate-50 border border-slate-100">
+                              <div className="text-xs font-bold text-slate-900 font-mono">{stagedPlayers.length}</div>
+                              <div className="text-[10px] text-slate-500 font-medium">Available Assets</div>
+                            </div>
+                            <div className="p-2 rounded-lg bg-slate-50 border border-slate-100">
+                              <div className="text-xs font-bold text-slate-900 font-mono">{teamCount}</div>
+                              <div className="text-[10px] text-slate-500 font-medium">Drafting Teams</div>
+                            </div>
+                            <div className="p-2 rounded-lg bg-sky-50 border border-sky-100">
+                              <div className="text-xs font-bold text-sky-700 font-mono">{rounds}</div>
+                              <div className="text-[10px] text-sky-600 font-medium">Rounds / Team</div>
+                            </div>
+                            <div className="p-2 rounded-lg bg-sky-50 border border-sky-100">
+                              <div className="text-xs font-bold text-sky-700 font-mono">{teamCount * rounds}</div>
+                              <div className="text-[10px] text-sky-600 font-medium">Total Picks</div>
+                            </div>
+                          </div>
+
+                          {/* Surplus / Balance Indicator */}
+                          {stagedPlayers.length % teamCount > 0 ? (
+                            <div className="text-xs text-amber-800 bg-amber-50/80 border border-amber-200 rounded-lg p-2.5 flex items-center gap-2">
+                              <Info className="w-4 h-4 text-amber-600 shrink-0" />
+                              <span>
+                                <strong>{stagedPlayers.length % teamCount} surplus asset{stagedPlayers.length % teamCount > 1 ? "s" : ""}</strong> will remain undrafted after {rounds} rounds (available for post-draft waivers or free agency).
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="text-xs text-emerald-800 bg-emerald-50/80 border border-emerald-200 rounded-lg p-2.5 flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>
+                                <strong>Perfect match:</strong> All {stagedPlayers.length} assets will be drafted across {rounds} complete rounds.
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Action Bar */}
+                      <div className="pt-2 flex items-center justify-between border-t border-slate-100">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setStagedPlayers(null)}
+                          className="text-xs text-slate-600 hover:text-slate-900"
+                        >
+                          &larr; Back to Pool
+                        </Button>
+
+                        <Button
+                          type="button"
+                          onClick={handleLaunchDraft}
+                          disabled={isImporting}
+                          className="bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs h-9 px-6 rounded-xl shadow-[0_2px_10px_rgba(2,132,199,0.25)] gap-2 whitespace-nowrap"
+                        >
+                          {isImporting ? (
+                            <>
+                              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                              <span>Initializing Draft...</span>
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              <span>Launch Dispersal Draft ({teamCount * rounds} Picks) &rarr;</span>
+                            </>
+                          )}
+                        </Button>
                       </div>
                     </div>
-                  </div>
+                  )}
 
                   {error && (
                     <Alert variant="destructive" className="liquid-glass border-rose-300 text-rose-800 bg-rose-50/80">
@@ -628,49 +919,77 @@ function PageContent() {
                       <AlertDescription className="text-xs whitespace-pre-line mt-1">{error}</AlertDescription>
                     </Alert>
                   )}
-
-                  <div className="pt-2 flex items-center justify-between text-xs text-slate-500 border-t border-slate-200/80">
-                    <div className="flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                      <span>Automatic snake draft order generation & webhook broadcast</span>
-                    </div>
-                  </div>
                 </div>
 
-                {/* CSV Format Reference Guide */}
-                <div className="liquid-glass rounded-2xl p-6 border border-slate-200/90 space-y-4 shadow-sm">
-                  <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
-                    <ClipboardCheck className="w-4 h-4 text-sky-600 shrink-0" />
-                    <span>CSV Specification</span>
-                  </div>
-                  <p className="text-xs text-slate-500 leading-relaxed">
-                    Ensure your spreadsheet header matches the exact format below. Empty rows are skipped automatically.
-                  </p>
+                {/* Right Specification & Guidance Guide */}
+                {importMethod === 'screenshot' ? (
+                  <div className="liquid-glass rounded-2xl p-6 border border-slate-200/90 space-y-4 shadow-sm">
+                    <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
+                      <Sparkles className="w-4 h-4 text-sky-600 shrink-0" />
+                      <span>Screenshot AI Extraction Guide</span>
+                    </div>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      Capture roster pages from your fantasy league platform (Sleeper, MFL, ESPN, Yahoo). Gemini extracts players and picks while verifying positions and ages.
+                    </p>
 
-                  <div className="space-y-2 text-xs">
-                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-                      <span className="font-mono text-sky-700 font-semibold">Rank</span>
-                      <span className="text-slate-500">Numeric sort order</span>
+                    <div className="space-y-2 text-xs">
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                        <div className="font-semibold text-slate-800 flex items-center gap-1.5">
+                          <Camera className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                          <span>Direct Clipboard Paste</span>
+                        </div>
+                        <div className="text-slate-500">Press <kbd className="px-1 text-[10px] font-mono bg-white border rounded">Ctrl+V</kbd> or <kbd className="px-1 text-[10px] font-mono bg-white border rounded">⌘+V</kbd> anywhere on this screen to paste snips immediately.</div>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                        <div className="font-semibold text-slate-800">Standardized Pick Formatting</div>
+                        <div className="text-slate-500">Picks like &quot;25 1st&quot; or &quot;1.01&quot; are normalized to <span className="font-mono text-sky-700 font-bold">2025 Round 1 (1.01)</span> with position set to PICK.</div>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                        <div className="font-semibold text-slate-800">Smart Data Enrichment</div>
+                        <div className="text-slate-500">If age or position is missing on the screenshot, the AI automatically verifies them against real-world NFL records.</div>
+                      </div>
                     </div>
-                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-                      <span className="font-mono text-sky-700 font-semibold">Name</span>
-                      <span className="text-slate-500">Player or Pick title</span>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-                      <span className="font-mono text-sky-700 font-semibold">Position</span>
-                      <span className="text-slate-500">QB, RB, WR, TE, DEF, PICK</span>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-                      <span className="font-mono text-sky-700 font-semibold">Age</span>
-                      <span className="text-slate-500">Age or Rookie Year (e.g. 2026)</span>
-                    </div>
-                  </div>
 
-                  <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-[11px] text-slate-700 space-y-1">
-                    <div className="font-semibold text-sky-800">Tip for Draft Picks:</div>
-                    <div>Set Position to <code className="text-sky-700 font-bold">PICK</code> and Age to the draft year (e.g. 2026).</div>
+                    <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-[11px] text-slate-700 space-y-1">
+                      <div className="font-semibold text-sky-800">Multi-Team Dispersal:</div>
+                      <div>Drop screenshots of every departing roster. You can review, edit ranks, add custom rows, and deduplicate before locking the draft pool.</div>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="liquid-glass rounded-2xl p-6 border border-slate-200/90 space-y-4 shadow-sm">
+                    <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
+                      <ClipboardCheck className="w-4 h-4 text-sky-600 shrink-0" />
+                      <span>CSV Specification</span>
+                    </div>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      Ensure your spreadsheet header matches the exact format below. Empty rows are skipped automatically.
+                    </p>
+
+                    <div className="space-y-2 text-xs">
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                        <span className="font-mono text-sky-700 font-semibold">Rank</span>
+                        <span className="text-slate-500">Numeric sort order</span>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                        <span className="font-mono text-sky-700 font-semibold">Name</span>
+                        <span className="text-slate-500">Player or Pick title</span>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                        <span className="font-mono text-sky-700 font-semibold">Position</span>
+                        <span className="text-slate-500">QB, RB, WR, TE, DEF, PICK</span>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                        <span className="font-mono text-sky-700 font-semibold">Age</span>
+                        <span className="text-slate-500">Age or Rookie Year (e.g. 2026)</span>
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-[11px] text-slate-700 space-y-1">
+                      <div className="font-semibold text-sky-800">Tip for Draft Picks:</div>
+                      <div>Set Position to <code className="text-sky-700 font-bold">PICK</code> and Age to the draft year (e.g. 2026).</div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -683,7 +1002,10 @@ function PageContent() {
                 <Button 
                   variant="ghost" 
                   size="icon" 
-                  onClick={() => router.push('/')} 
+                  onClick={() => {
+                    closeConfigureDraft();
+                    router.push('/');
+                  }} 
                   className="h-8 w-8 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-xl shrink-0"
                   title="Return to Drafts Library"
                 >
@@ -727,32 +1049,16 @@ function PageContent() {
                   </Link>
                 </Button>
 
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <Button 
-                      variant="ghost" 
-                      size="sm" 
-                      className="text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 h-8 gap-1.5 whitespace-nowrap shrink-0"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                      <span className="whitespace-nowrap">Delete</span>
-                    </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent className="liquid-glass border-slate-200 text-slate-900 bg-white">
-                    <AlertDialogHeader>
-                      <AlertDialogTitle className="text-slate-900">Delete Draft Session?</AlertDialogTitle>
-                      <AlertDialogDescription className="text-slate-500 text-xs">
-                        This will permanently erase all data, roster allocations, and picks for "{session.title}". This action cannot be undone.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel className="border-slate-200 hover:bg-slate-100 whitespace-nowrap shrink-0">Cancel</AlertDialogCancel>
-                      <AlertDialogAction onClick={resetSession} className="bg-rose-600 hover:bg-rose-500 text-white font-semibold whitespace-nowrap shrink-0">
-                        Confirm Delete
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                <Button 
+                  variant="ghost" 
+                  size="sm" 
+                  onClick={() => setDraftToDelete({ id: session.id, name: session.title })}
+                  className="text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 h-8 gap-1.5 whitespace-nowrap shrink-0"
+                  title="Delete Draft Session"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <span className="whitespace-nowrap">Delete</span>
+                </Button>
               </div>
             </div>
 
@@ -973,7 +1279,7 @@ function PageContent() {
           <AlertDialogHeader>
             <AlertDialogTitle className="text-slate-900">Permanently Delete Draft?</AlertDialogTitle>
             <AlertDialogDescription className="text-slate-500 text-xs">
-              This will permanently remove "{draftToDelete?.name}" and all historical picks. This action cannot be undone.
+              This will permanently remove &ldquo;{draftToDelete?.name}&rdquo; and all historical picks. This action cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

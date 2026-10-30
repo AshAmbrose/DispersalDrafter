@@ -32,11 +32,11 @@ const nextConfig: NextConfig = {
     ],
   },
   allowedDevOrigins: [
+    '**.run.app',
     '*.run.app',
-    '6000-firebase-studio-1771416871178.cluster-2nmnojxdmnfh2vwda4kd7uoumu.cloudworkstations.dev',
+    '**.cloudworkstations.dev',
     '*.cloudworkstations.dev',
-    'localhost:9002',
-    'localhost:3000'
+    'localhost',
   ]
 };
 

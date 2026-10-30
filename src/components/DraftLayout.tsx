@@ -4,7 +4,7 @@ import React, { Suspense } from 'react';
 import Link from 'next/link';
 import { usePathname, useParams, useSearchParams } from 'next/navigation';
 import { Button } from "@/components/ui/button";
-import { Trophy, LayoutDashboard, Settings, User, ClipboardList, Users } from "lucide-react";
+import { Trophy, LayoutDashboard, Settings, User, ClipboardList, Users, ArrowLeft, Plus, Library } from "lucide-react";
 import { useDraft } from './DraftProvider';
 import { cn } from '@/lib/utils';
 
@@ -13,7 +13,7 @@ interface DraftLayoutProps {
 }
 
 function NavContent({ children }: { children: React.ReactNode }) {
-  const { session } = useDraft();
+  const { session, isConfiguringDraft, closeConfigureDraft, openConfigureDraft } = useDraft();
   const pathname = usePathname();
   const params = useParams();
   const searchParams = useSearchParams();
@@ -48,13 +48,23 @@ function NavContent({ children }: { children: React.ReactNode }) {
     activeTeamName = 'Dispersal Draft';
   }
 
+  const handleReturnToDrafts = (e?: React.MouseEvent) => {
+    if (e) e.preventDefault();
+    closeConfigureDraft();
+  };
+
   return (
     <div className="min-h-screen bg-slate-50/80 flex flex-col selection:bg-sky-500/20 selection:text-sky-950">
       {/* Top Bar Contract: Zone 1 (Brand) - Zone 2 (Nav Links) - Zone 3 (Primary Action / State) */}
       <header className="sticky top-0 z-50 h-16 px-4 md:px-8 flex items-center justify-between gap-8 liquid-glass border-b border-slate-200/80 shadow-[0_4px_20px_rgba(15,23,42,0.03)]">
         {/* Zone 1: Single text wordmark */}
         <div className="flex items-center gap-3 shrink-0">
-          <Link href="/" className="flex items-center gap-2.5 group whitespace-nowrap shrink-0">
+          <Link 
+            href="/" 
+            onClick={handleReturnToDrafts}
+            className="flex items-center gap-2.5 group whitespace-nowrap shrink-0"
+            title="Return to Drafts Library"
+          >
             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-500 to-cyan-500 border border-sky-400/40 flex items-center justify-center text-white shadow-[0_2px_10px_rgba(2,132,199,0.25)] group-hover:scale-105 transition-transform shrink-0">
               <Trophy className="w-4 h-4" />
             </div>
@@ -68,18 +78,27 @@ function NavContent({ children }: { children: React.ReactNode }) {
         <nav className="hidden md:flex items-center gap-1.5 p-1 rounded-xl bg-slate-100/80 border border-slate-200/80 backdrop-blur-md shrink-0">
           <Link
             href="/"
+            onClick={handleReturnToDrafts}
             className={cn(
               "px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5",
-              isHomePage
+              isHomePage && !isConfiguringDraft
                 ? "bg-white text-slate-900 shadow-sm border border-slate-200/60"
                 : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
             )}
+            title="Home page listing all drafts"
           >
-            <Settings className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-            <span className="whitespace-nowrap">Dashboard</span>
+            <Library className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+            <span className="whitespace-nowrap">Drafts Library</span>
           </Link>
 
-          {draftId && draftId !== 'active' && (
+          {isConfiguringDraft && (
+            <div className="flex items-center gap-1.5 pl-2 pr-2.5 py-1 text-xs font-semibold text-sky-800 bg-sky-50 border border-sky-200 rounded-lg shadow-2xs">
+              <Plus className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+              <span className="whitespace-nowrap">Configure Draft</span>
+            </div>
+          )}
+
+          {draftId && draftId !== 'active' && !isConfiguringDraft && (
             <Link
               href={`/draft/${draftId}/board${hasDraftCode ? `?code=${code}` : ''}`}
               className={cn(
@@ -94,7 +113,7 @@ function NavContent({ children }: { children: React.ReactNode }) {
             </Link>
           )}
 
-          {draftId && draftId !== 'active' && (
+          {draftId && draftId !== 'active' && !isConfiguringDraft && (
             <Link
               href={`/draft/${draftId}/pool${hasDraftCode ? `?code=${code}` : ''}`}
               className={cn(
@@ -109,7 +128,7 @@ function NavContent({ children }: { children: React.ReactNode }) {
             </Link>
           )}
 
-          {hasDraftCode && (
+          {hasDraftCode && !isConfiguringDraft && (
             <>
               <Link
                 href={`/draft/${draftId}?code=${code}`}
@@ -141,7 +160,17 @@ function NavContent({ children }: { children: React.ReactNode }) {
 
         {/* Zone 3: 1 primary action or status widget */}
         <div className="flex items-center gap-3 shrink-0">
-          {totalTeams > 0 ? (
+          {isConfiguringDraft ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => closeConfigureDraft()}
+              className="liquid-glass hover:bg-white text-slate-800 border-slate-300 font-bold text-xs h-8 px-3.5 rounded-lg shadow-xs whitespace-nowrap shrink-0 transition-all gap-1.5"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+              <span className="whitespace-nowrap">Back to Drafts</span>
+            </Button>
+          ) : totalTeams > 0 ? (
             <div className="flex items-center gap-3 bg-white/80 border border-slate-200/90 px-3 py-1.5 rounded-xl shadow-sm shrink-0">
               <div className="text-right hidden sm:block">
                 <div className="text-[10px] uppercase font-bold tracking-wider text-slate-500 whitespace-nowrap">
@@ -158,11 +187,12 @@ function NavContent({ children }: { children: React.ReactNode }) {
             </div>
           ) : (
             <Button
-              asChild
               size="sm"
-              className="bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs h-8 px-3.5 rounded-lg shadow-[0_2px_8px_rgba(2,132,199,0.25)] whitespace-nowrap shrink-0 transition-all"
+              onClick={() => openConfigureDraft()}
+              className="bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs h-8 px-3.5 rounded-lg shadow-[0_2px_8px_rgba(2,132,199,0.25)] whitespace-nowrap shrink-0 transition-all gap-1.5"
             >
-              <Link href="/" className="whitespace-nowrap shrink-0">Launch Draft</Link>
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span className="whitespace-nowrap">New Draft</span>
             </Button>
           )}
         </div>

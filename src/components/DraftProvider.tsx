@@ -46,6 +46,10 @@ interface DraftContextType {
   claimTeam: (draftCode: string) => Promise<string | null>;
   isLoading: boolean;
   participantTeamId: string | null;
+  isConfiguringDraft: boolean;
+  setIsConfiguringDraft: (val: boolean) => void;
+  openConfigureDraft: () => void;
+  closeConfigureDraft: () => void;
 }
 
 const DraftContext = createContext<DraftContextType | undefined>(undefined);
@@ -63,6 +67,26 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const autoSkipRef = useRef<number>(0);
   
   const draftIdFromUrl = (params?.draftId as string) || searchParams.get('draftId');
+  const isSetupInUrl = searchParams.get('setup') === 'true';
+  const [isConfiguringDraft, setIsConfiguringDraft] = useState(isSetupInUrl);
+
+  useEffect(() => {
+    if (isSetupInUrl) {
+      setIsConfiguringDraft(true);
+    } else {
+      setIsConfiguringDraft(false);
+    }
+  }, [isSetupInUrl]);
+
+  const openConfigureDraft = useCallback(() => {
+    setIsConfiguringDraft(true);
+    router.push('/?setup=true');
+  }, [router]);
+
+  const closeConfigureDraft = useCallback(() => {
+    setIsConfiguringDraft(false);
+    router.push('/');
+  }, [router]);
 
   useEffect(() => {
     if (!isUserLoading && !user) {
@@ -488,12 +512,21 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const deleteDraft = async (dId: string) => {
     if (!user?.uid) return;
     try {
+      if (typeof document !== 'undefined') {
+        document.body.style.pointerEvents = 'auto';
+      }
+      if (draftIdFromUrl === dId) {
+        router.push('/');
+      }
       await deleteDoc(doc(db, 'drafts', dId));
       toast({ title: "Draft Deleted" });
-      if (draftIdFromUrl === dId) router.push('/');
     } catch (e) {
       console.error("Error deleting draft:", e);
       toast({ variant: "destructive", title: "Error", description: "Insufficient permissions." });
+    } finally {
+      if (typeof document !== 'undefined') {
+        document.body.style.pointerEvents = 'auto';
+      }
     }
   };
 
@@ -511,7 +544,11 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       getCurrentDraftingTeamId,
       claimTeam,
       isLoading: isDraftLoading || isPlayersLoading || isTeamsLoading || isPicksLoading || isUserLoading || isParticipantLoading || isMyDraftsLoading,
-      participantTeamId: participantDoc?.teamId || null
+      participantTeamId: participantDoc?.teamId || null,
+      isConfiguringDraft,
+      setIsConfiguringDraft,
+      openConfigureDraft,
+      closeConfigureDraft
     }}>
       {children}
     </DraftContext.Provider>
