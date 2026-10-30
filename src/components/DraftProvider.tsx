@@ -1,5 +1,4 @@
-
-"use client"
+"use client";
 
 import React, { createContext, useContext, useCallback, useMemo, useEffect, useState, useRef } from 'react';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
