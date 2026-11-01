@@ -45,7 +45,7 @@ import {
   setDocumentNonBlocking,
   updateDocumentNonBlocking
 } from '@/firebase';
-import { Player, Team, Pick, DraftSession } from '@/lib/types';
+import { Player, Team, Pick, DraftSession, RosterRequirements, DEFAULT_ROSTER_REQUIREMENTS } from '@/lib/types';
 import { sendDraftSummaryUpdateAction } from '@/app/actions/draft-actions';
 import { useToast } from "@/hooks/use-toast";
 
@@ -55,7 +55,16 @@ interface DraftContextType {
   draftPlayer: (playerId: string, teamId: string) => void;
   skipPick: (teamId: string) => void;
   updateTeamName: (teamId: string, newName: string) => void;
-  initializeDraft: (players: Player[], teamCount: number, rounds: number, name: string, email: string, webhookUrl: string) => Promise<string>;
+  initializeDraft: (
+    players: Player[], 
+    teamCount: number, 
+    rounds: number, 
+    name: string, 
+    email: string, 
+    webhookUrl: string,
+    rosterRequirements?: RosterRequirements
+  ) => Promise<string>;
+  updateRosterRequirements: (requirements: RosterRequirements) => Promise<void>;
   resetSession: () => void;
   deleteDraft: (draftId: string) => Promise<void>;
   rollbackToPick: (targetPickIndex: number) => Promise<void>;
@@ -168,7 +177,11 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       picks: [],
       currentPickIndex: 1,
       lastPickAt: null,
-      config: { rounds: 10, snake: true }
+      config: { 
+        rounds: 10, 
+        snake: true,
+        rosterRequirements: DEFAULT_ROSTER_REQUIREMENTS
+      }
     };
 
     const sortedPlayers = (players || []).sort((a, b) => a.name.localeCompare(b.name));
@@ -198,7 +211,8 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       lastPickAt,
       config: { 
         rounds: draftDoc.rounds || 10, 
-        snake: draftDoc.snake !== undefined ? draftDoc.snake : true 
+        snake: draftDoc.snake !== undefined ? draftDoc.snake : true,
+        rosterRequirements: draftDoc.rosterRequirements || DEFAULT_ROSTER_REQUIREMENTS
       }
     };
   }, [draftDoc, players, teams, picks]);
@@ -302,7 +316,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [db, draftIdFromUrl, user?.uid, session, draftDoc]);
 
-  // AUTO-SKIP LOGIC: Trigger skip if team is full and no picks are available
+  // AUTO-SKIP LOGIC: Trigger skip if team is full or has reached position caps for all available assets
   useEffect(() => {
     if (!draftIdFromUrl || draftIdFromUrl === 'active' || !session.id || session.id === 'idle') return;
     
@@ -314,16 +328,38 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // Safety: don't process the same pick index twice in a row locally
     if (autoSkipRef.current === currentPick) return;
 
+    const rosterReqs = session.config.rosterRequirements || DEFAULT_ROSTER_REQUIREMENTS;
     const teamPlayersCount = session.players.filter(p => p.draftedBy === draftingTeamId && p.position !== 'PICK').length;
-    const availablePicksCount = session.players.filter(p => !p.draftedBy && p.position === 'PICK').length;
+    const starterSlotsCount = Object.values(rosterReqs.starters || {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
+    const rosterLimit = (starterSlotsCount > 0 ? starterSlotsCount : 10) + 18;
 
-    if (teamPlayersCount >= 28 && availablePicksCount === 0) {
+    const availableAssets = session.players.filter(p => !p.draftedBy);
+    const canDraftAny = availableAssets.some(p => {
+      if (p.position !== 'PICK' && teamPlayersCount >= rosterLimit) return false;
+      const posKey = p.position.toLowerCase() as keyof typeof rosterReqs.maxPerPosition;
+      const maxForPos = rosterReqs.maxPerPosition?.[posKey];
+      if (maxForPos !== null && maxForPos !== undefined && maxForPos > 0) {
+        const currentCount = session.players.filter(pl => pl.draftedBy === draftingTeamId && pl.position === p.position).length;
+        if (currentCount >= maxForPos) return false;
+      }
+      return true;
+    });
+
+    if (availableAssets.length > 0 && !canDraftAny) {
       autoSkipRef.current = currentPick;
       skipPick(draftingTeamId);
     }
-  }, [session.currentPickIndex, session.players, session.id, draftIdFromUrl, getCurrentDraftingTeamId, skipPick]);
+  }, [session.currentPickIndex, session.players, session.config.rosterRequirements, session.id, draftIdFromUrl, getCurrentDraftingTeamId, skipPick]);
 
-  const initializeDraft = useCallback(async (playersList: Player[], teamCount: number, rounds: number, name: string, email: string, webhookUrl: string): Promise<string> => {
+  const initializeDraft = useCallback(async (
+    playersList: Player[], 
+    teamCount: number, 
+    rounds: number, 
+    name: string, 
+    email: string, 
+    webhookUrl: string,
+    rosterRequirements?: RosterRequirements
+  ): Promise<string> => {
     if (!user?.uid) throw new Error("Initializing secure session...");
 
     const batch = writeBatch(db);
@@ -341,6 +377,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       currentPickIndex: 1,
       rounds,
       snake: true,
+      rosterRequirements: rosterRequirements || DEFAULT_ROSTER_REQUIREMENTS,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
       creatorId: user.uid,
@@ -393,6 +430,29 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return dId;
   }, [user?.uid, db]);
 
+  const updateRosterRequirements = useCallback(async (requirements: RosterRequirements) => {
+    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid) return;
+    try {
+      const dRef = doc(db, 'drafts', draftIdFromUrl);
+      await updateDoc(dRef, {
+        rosterRequirements: requirements,
+        updatedAt: serverTimestamp()
+      });
+      toast({
+        title: "Roster Requirements Updated",
+        description: "Starting lineup slots and positional limits have been saved."
+      });
+    } catch (err) {
+      console.error("Failed to update roster requirements:", err);
+      toast({
+        variant: "destructive",
+        title: "Update Failed",
+        description: "Could not save roster requirements."
+      });
+      throw err;
+    }
+  }, [draftIdFromUrl, user?.uid, db, toast]);
+
   const updateTeamName = useCallback((teamId: string, newName: string) => {
     if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid) return;
     const teamRef = doc(db, 'drafts', draftIdFromUrl, 'teams', teamId);
@@ -444,13 +504,34 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const playerToDraft = session.players.find(p => p.id === playerId);
     if (!playerToDraft) return;
 
+    const rosterReqs = session.config.rosterRequirements || DEFAULT_ROSTER_REQUIREMENTS;
+    const posKey = playerToDraft.position.toLowerCase() as keyof typeof rosterReqs.maxPerPosition;
+    const maxForPos = rosterReqs.maxPerPosition?.[posKey];
+
+    // Enforce positional maximum limit
+    if (maxForPos !== null && maxForPos !== undefined && maxForPos > 0) {
+      const currentPosCount = session.players.filter(p => p.draftedBy === teamId && p.position === playerToDraft.position).length;
+      if (currentPosCount >= maxForPos) {
+        toast({
+          variant: "destructive",
+          title: "Position Limit Reached",
+          description: `You have reached the maximum allowed limit for ${playerToDraft.position} (${maxForPos}).`,
+        });
+        return;
+      }
+    }
+
+    // Enforce overall roster capacity
     if (playerToDraft.position !== 'PICK') {
       const currentTeamPlayers = session.players.filter(p => p.draftedBy === teamId && p.position !== 'PICK');
-      if (currentTeamPlayers.length >= 28) {
+      const starterSlotsCount = Object.values(rosterReqs.starters || {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
+      const rosterLimit = (starterSlotsCount > 0 ? starterSlotsCount : 10) + 18;
+
+      if (currentTeamPlayers.length >= rosterLimit) {
         toast({
           variant: "destructive",
           title: "Roster Full",
-          description: "You have reached the maximum of 18 bench players + 10 starters (28 total).",
+          description: `You have reached the maximum roster limit (${rosterLimit} players).`,
         });
         return;
       }
@@ -562,6 +643,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     skipPick,
     updateTeamName,
     initializeDraft, 
+    updateRosterRequirements,
     resetSession, 
     deleteDraft,
     rollbackToPick,
@@ -581,6 +663,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     skipPick,
     updateTeamName,
     initializeDraft,
+    updateRosterRequirements,
     resetSession,
     deleteDraft,
     rollbackToPick,

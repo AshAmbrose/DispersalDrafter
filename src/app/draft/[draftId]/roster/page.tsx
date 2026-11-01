@@ -4,10 +4,10 @@ import React, { Suspense, useEffect, useState, useMemo, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useDraft } from '@/components/DraftProvider';
 import { DraftLayout } from '@/components/DraftLayout';
-import { ClipboardList, Loader2, Info, Star, Archive, CalendarDays, User, Lock } from "lucide-react";
+import { ClipboardList, Loader2, Info, Star, Archive, CalendarDays, User, Lock, ShieldCheck } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { cn } from '@/lib/utils';
-import { Position, Player } from '@/lib/types';
+import { Position, Player, RosterRequirements, DEFAULT_ROSTER_REQUIREMENTS } from '@/lib/types';
 
 const getPositionStyle = (pos: Position) => {
   switch (pos) {
@@ -27,6 +27,44 @@ interface RosterSlot {
   allowed: Position[];
   player: Player | null;
 }
+
+const generateRosterSlots = (starters: RosterRequirements['starters']): RosterSlot[] => {
+  const slots: RosterSlot[] = [];
+  
+  for (let i = 0; i < (starters.qb || 0); i++) {
+    slots.push({ id: `qb-${i + 1}`, label: starters.qb > 1 ? `QB ${i + 1}` : 'QB', allowed: ['QB'], player: null });
+  }
+  for (let i = 0; i < (starters.rb || 0); i++) {
+    slots.push({ id: `rb-${i + 1}`, label: starters.rb > 1 ? `RB ${i + 1}` : 'RB', allowed: ['RB'], player: null });
+  }
+  for (let i = 0; i < (starters.wr || 0); i++) {
+    slots.push({ id: `wr-${i + 1}`, label: starters.wr > 1 ? `WR ${i + 1}` : 'WR', allowed: ['WR'], player: null });
+  }
+  for (let i = 0; i < (starters.te || 0); i++) {
+    slots.push({ id: `te-${i + 1}`, label: starters.te > 1 ? `TE ${i + 1}` : 'TE', allowed: ['TE'], player: null });
+  }
+  for (let i = 0; i < (starters.flex || 0); i++) {
+    slots.push({ 
+      id: `flex-${i + 1}`, 
+      label: starters.flex > 1 ? `FLEX ${i + 1} (RB/WR/TE)` : 'FLEX (RB/WR/TE)', 
+      allowed: ['RB', 'WR', 'TE'], 
+      player: null 
+    });
+  }
+  for (let i = 0; i < (starters.superflex || 0); i++) {
+    slots.push({ 
+      id: `sf-${i + 1}`, 
+      label: starters.superflex > 1 ? `SUPERFLEX ${i + 1}` : 'SUPERFLEX (QB/RB/WR/TE)', 
+      allowed: ['QB', 'RB', 'WR', 'TE'], 
+      player: null 
+    });
+  }
+  for (let i = 0; i < (starters.def || 0); i++) {
+    slots.push({ id: `def-${i + 1}`, label: starters.def > 1 ? `DEF ${i + 1}` : 'DEF', allowed: ['DEF'], player: null });
+  }
+
+  return slots;
+};
 
 function BenchTable({ title, icon: Icon, assets, emptyMessage }: { title: string, icon: any, assets: Player[], emptyMessage: string }) {
   return (
@@ -123,7 +161,7 @@ function StartersTable({ slots }: { slots: RosterSlot[] }) {
           <span>Starting Roster</span>
         </div>
         <span className="font-mono text-xs font-bold text-sky-700 px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 tabular-nums whitespace-nowrap shrink-0">
-          {slots.filter(s => s.player).length}/10 Filled
+          {slots.filter(s => s.player).length}/{slots.length} Filled
         </span>
       </div>
       <div className="overflow-x-auto">
@@ -246,18 +284,8 @@ function RosterContent() {
       return a.name.localeCompare(b.name);
     };
 
-    const initialSlots: RosterSlot[] = [
-      { id: 'qb', label: 'QB', allowed: ['QB'], player: null },
-      { id: 'rb1', label: 'RB', allowed: ['RB'], player: null },
-      { id: 'rb2', label: 'RB', allowed: ['RB'], player: null },
-      { id: 'wr1', label: 'WR', allowed: ['WR'], player: null },
-      { id: 'wr2', label: 'WR', allowed: ['WR'], player: null },
-      { id: 'te', label: 'TE', allowed: ['TE'], player: null },
-      { id: 'def', label: 'DEF', allowed: ['DEF'], player: null },
-      { id: 'sf', label: 'QB/RB/WR/TE', allowed: ['QB', 'RB', 'WR', 'TE'], player: null },
-      { id: 'f1', label: 'RB/WR/TE', allowed: ['RB', 'WR', 'TE'], player: null },
-      { id: 'f2', label: 'RB/WR/TE', allowed: ['RB', 'WR', 'TE'], player: null },
-    ];
+    const rosterReqs = session.config.rosterRequirements || DEFAULT_ROSTER_REQUIREMENTS;
+    const initialSlots: RosterSlot[] = generateRosterSlots(rosterReqs.starters);
 
     const unassigned = [...players];
     const filledSlots = JSON.parse(JSON.stringify(initialSlots));
@@ -287,7 +315,7 @@ function RosterContent() {
       picks2027: picks.filter(p => p.age === 2027).sort(sortFuturePicks),
       picks2028: picks.filter(p => p.age === 2028).sort(sortFuturePicks),
     };
-  }, [myAssets]);
+  }, [myAssets, session.config.rosterRequirements]);
 
   if (!mounted || isLoading || (isClaiming && !currentTeam)) {
     return (
@@ -309,7 +337,16 @@ function RosterContent() {
     );
   }
 
-  const isFull = rosterLogic.totalPlayers >= 28;
+  const rosterReqs = session.config.rosterRequirements || DEFAULT_ROSTER_REQUIREMENTS;
+  const starterCount = rosterLogic.starters.length;
+  const totalRosterCap = starterCount + 18;
+  const isFull = rosterLogic.totalPlayers >= totalRosterCap;
+
+  // Position count calculations for this team
+  const teamPosCounts: Record<string, number> = {};
+  myAssets.forEach(a => {
+    teamPosCounts[a.position] = (teamPosCounts[a.position] || 0) + 1;
+  });
 
   return (
     <div className="p-4 md:p-6 max-w-7xl mx-auto space-y-6">
@@ -329,7 +366,7 @@ function RosterContent() {
         <div className="liquid-glass p-3 rounded-xl border border-slate-200/90 flex items-center gap-5 shadow-sm">
           <div className="text-center px-3">
             <div className={cn("text-xl font-black font-mono tabular-nums whitespace-nowrap", isFull ? "text-rose-600" : "text-sky-700")}>
-              {rosterLogic.totalPlayers}/28
+              {rosterLogic.totalPlayers}/{totalRosterCap}
             </div>
             <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1 whitespace-nowrap">
               Players {isFull && <Lock className="w-2.5 h-2.5 shrink-0" />}
@@ -342,6 +379,70 @@ function RosterContent() {
             </div>
             <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">Picks</div>
           </div>
+        </div>
+      </div>
+
+      {/* Positional Requirements & Limits Card */}
+      <div className="liquid-glass rounded-2xl border border-slate-200/90 p-4 shadow-sm space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-sky-600 shrink-0" />
+            <span className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+              Configured Lineup Requirements & Position Limits
+            </span>
+          </div>
+          <span className="text-[11px] font-mono font-semibold text-slate-500">
+            {starterCount} Starters Required • Max {totalRosterCap} Players
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
+          {(['QB', 'RB', 'WR', 'TE', 'DEF', 'PICK'] as Position[]).map((pos) => {
+            const posKey = pos.toLowerCase() as keyof typeof rosterReqs.maxPerPosition;
+            const maxVal = rosterReqs.maxPerPosition?.[posKey];
+            const count = teamPosCounts[pos] || 0;
+            const isMaxed = maxVal !== null && maxVal !== undefined && maxVal > 0 && count >= maxVal;
+
+            let startersLabel = '';
+            if (pos === 'QB') startersLabel = `${rosterReqs.starters.qb} QB`;
+            else if (pos === 'RB') startersLabel = `${rosterReqs.starters.rb} RB`;
+            else if (pos === 'WR') startersLabel = `${rosterReqs.starters.wr} WR`;
+            else if (pos === 'TE') startersLabel = `${rosterReqs.starters.te} TE`;
+            else if (pos === 'DEF') startersLabel = `${rosterReqs.starters.def} DEF`;
+            else if (pos === 'PICK') startersLabel = 'Future Assets';
+
+            return (
+              <div 
+                key={pos} 
+                className={cn(
+                  "p-2.5 rounded-xl border flex flex-col justify-between transition-all shadow-xs",
+                  isMaxed 
+                    ? "bg-rose-50/80 border-rose-200 text-rose-900" 
+                    : "bg-white/80 border-slate-200/90 text-slate-800"
+                )}
+              >
+                <div className="flex items-center justify-between">
+                  <span className={cn("text-[10px] font-mono px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0", getPositionStyle(pos))}>
+                    {pos}
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {startersLabel}
+                  </span>
+                </div>
+                <div className="mt-2 flex items-baseline justify-between">
+                  <span className="text-xs text-slate-500 font-medium">Drafted:</span>
+                  <span className={cn("text-xs font-mono font-bold tabular-nums", isMaxed ? "text-rose-700" : "text-slate-900")}>
+                    {count} / {maxVal ?? '∞'}
+                  </span>
+                </div>
+                {isMaxed && (
+                  <span className="text-[9px] font-semibold text-rose-600 mt-1 uppercase tracking-tight">
+                    Cap Reached
+                  </span>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -381,7 +482,7 @@ function RosterContent() {
       <div className="flex items-start gap-3 p-4 liquid-glass rounded-2xl border border-slate-200/90 shadow-sm">
         <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
         <p className="text-xs text-slate-600 font-medium leading-relaxed">
-          Your starting lineup is allocated automatically based on your highest-ranked assets. Maximum roster capacity is 10 starters and 18 bench players (28 players total). Future draft picks do not count against this roster cap.
+          Starting lineup is automatically populated based on your highest-ranked eligible players to fill the commissioner's configured {starterCount} starting slots. Up to 18 bench players are permitted ({totalRosterCap} total roster spots). Future draft picks do not count against this roster cap. Positional maximum caps prevent drafting beyond league limits.
         </p>
       </div>
     </div>

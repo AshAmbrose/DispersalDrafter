@@ -124,5 +124,56 @@ export interface DraftSession {
     rounds: number;
     /** Whether the draft alternates order every round (snake) or remains linear */
     snake: boolean;
+    /** Custom roster requirements specifying starters and positional maximums */
+    rosterRequirements?: RosterRequirements;
   };
 }
+
+/**
+ * Custom roster requirements defined by the commissioner.
+ */
+export interface RosterRequirements {
+  /** Required number of starters per designated slot */
+  starters: {
+    qb: number;
+    rb: number;
+    wr: number;
+    te: number;
+    flex: number;
+    superflex: number;
+    def: number;
+  };
+  /** Maximum number of players a team is allowed to draft per position (null or 0 = unlimited) */
+  maxPerPosition: {
+    qb?: number | null;
+    rb?: number | null;
+    wr?: number | null;
+    te?: number | null;
+    def?: number | null;
+    pick?: number | null;
+  };
+}
+
+/**
+ * Standard default fantasy football roster requirements (10 starters, standard dynasty caps).
+ */
+export const DEFAULT_ROSTER_REQUIREMENTS: RosterRequirements = {
+  starters: {
+    qb: 1,
+    rb: 2,
+    wr: 2,
+    te: 1,
+    flex: 2,
+    superflex: 1,
+    def: 1,
+  },
+  maxPerPosition: {
+    qb: 4,
+    rb: 8,
+    wr: 10,
+    te: 4,
+    def: 2,
+    pick: null,
+  },
+};
+

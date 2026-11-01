@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Search, ArrowUpDown, PlusCircle, CheckCircle2, Lock, AlertCircle } from "lucide-react";
 import { useDraft } from './DraftProvider';
-import { Player, Position } from '@/lib/types';
+import { Player, Position, DEFAULT_ROSTER_REQUIREMENTS } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import {
   AlertDialog,
@@ -57,12 +57,29 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
   const draftingNowId = getCurrentDraftingTeamId();
   const isMyTurn = teamId === draftingNowId;
 
+  const rosterReqs = session.config.rosterRequirements || DEFAULT_ROSTER_REQUIREMENTS;
+  const starterSlotsCount = useMemo(() => {
+    return Object.values(rosterReqs.starters || {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
+  }, [rosterReqs.starters]);
+  const rosterPlayerLimit = (starterSlotsCount > 0 ? starterSlotsCount : 10) + 18;
+
   const currentTeamPlayersCount = useMemo(() => {
     if (!teamId) return 0;
     return session.players.filter(p => p.draftedBy === teamId && p.position !== 'PICK').length;
   }, [session.players, teamId]);
 
-  const isRosterFull = currentTeamPlayersCount >= 28;
+  const teamPositionCounts = useMemo(() => {
+    if (!teamId) return {} as Record<string, number>;
+    const counts: Record<string, number> = {};
+    session.players.forEach(p => {
+      if (p.draftedBy === teamId) {
+        counts[p.position] = (counts[p.position] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [session.players, teamId]);
+
+  const isRosterFull = currentTeamPlayersCount >= rosterPlayerLimit;
 
   const filteredPlayers = useMemo(() => {
     return (session.players || [])
@@ -108,7 +125,7 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
           <AlertCircle className="h-4 w-4 shrink-0" />
           <AlertTitle className="text-xs font-bold uppercase tracking-tight whitespace-nowrap">Roster Capacity Reached</AlertTitle>
           <AlertDescription className="text-xs mt-1 text-slate-600">
-            You have reached the 28-player limit. You can only select Future Picks. If no picks are available, your turn will be passed.
+            You have reached the {rosterPlayerLimit}-player limit. You can only select Future Picks. If no picks are available, your turn will be passed.
           </AlertDescription>
         </Alert>
       )}
@@ -130,7 +147,7 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
             <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 liquid-glass rounded-xl border border-slate-200/90 shrink-0 text-xs shadow-sm">
               <span className="text-slate-500 font-medium whitespace-nowrap">Roster:</span>
               <span className={cn("font-mono font-bold tabular-nums whitespace-nowrap", isRosterFull ? "text-rose-600" : "text-sky-700")}>
-                {currentTeamPlayersCount}/28
+                {currentTeamPlayersCount}/{rosterPlayerLimit}
               </span>
             </div>
           )}
@@ -155,6 +172,36 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
           </div>
         </div>
       </div>
+
+      {/* Positional Caps Information Bar */}
+      {teamId && (
+        <div className="flex items-center gap-2 px-3 py-2 liquid-glass rounded-xl border border-slate-200/90 text-[11px] overflow-x-auto shadow-sm">
+          <span className="text-slate-500 font-semibold uppercase tracking-wider text-[10px] shrink-0">Position Limits:</span>
+          <div className="flex items-center gap-2.5 shrink-0">
+            {(['QB', 'RB', 'WR', 'TE', 'DEF', 'PICK'] as Position[]).map((pos) => {
+              const posKey = pos.toLowerCase() as keyof typeof rosterReqs.maxPerPosition;
+              const maxVal = rosterReqs.maxPerPosition?.[posKey];
+              const count = teamPositionCounts[pos] || 0;
+              const isMaxed = maxVal !== null && maxVal !== undefined && maxVal > 0 && count >= maxVal;
+              return (
+                <div 
+                  key={pos} 
+                  className={cn(
+                    "flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono",
+                    isMaxed 
+                      ? "bg-rose-50 border-rose-200 text-rose-700 font-bold" 
+                      : "bg-white/80 border-slate-200 text-slate-700"
+                  )}
+                  title={maxVal ? `Max ${maxVal} ${pos}s allowed per team` : `Unlimited ${pos}s`}
+                >
+                  <span className="font-semibold">{pos}:</span>
+                  <span>{count}/{maxVal ?? '∞'}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Data Table */}
       <div className="liquid-glass rounded-2xl border border-slate-200/90 overflow-hidden shadow-sm">
@@ -181,7 +228,10 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
             <tbody className="divide-y divide-slate-100">
               {filteredPlayers.map((player) => {
                 const isDrafted = !!player.draftedBy;
-                const canDraftNow = isMyTurn && !isSubmitting && (!isRosterFull || player.position === 'PICK');
+                const posKey = player.position.toLowerCase() as keyof typeof rosterReqs.maxPerPosition;
+                const maxForPos = rosterReqs.maxPerPosition?.[posKey];
+                const isPosMaxed = maxForPos !== null && maxForPos !== undefined && maxForPos > 0 && (teamPositionCounts[player.position] || 0) >= maxForPos;
+                const canDraftNow = isMyTurn && !isSubmitting && (!isRosterFull || player.position === 'PICK') && !isPosMaxed;
 
                 return (
                   <tr 
@@ -211,6 +261,10 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
                           <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
                           <span>{session.teams.find(t => t.id === player.draftedBy)?.name || 'Drafted'}</span>
                         </span>
+                      ) : isPosMaxed ? (
+                        <span className="text-[11px] text-rose-600 font-mono font-semibold whitespace-nowrap">
+                          Limit Reached ({maxForPos})
+                        </span>
                       ) : (
                         <span className="text-[11px] text-sky-700 font-mono font-semibold whitespace-nowrap">Available</span>
                       )}
@@ -222,14 +276,23 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
                             <Button 
                               size="sm" 
                               disabled={!canDraftNow}
+                              title={
+                                isPosMaxed 
+                                  ? `Position limit reached: maximum ${maxForPos} ${player.position}s allowed.` 
+                                  : undefined
+                              }
                               className={cn(
                                 "h-7 px-3 text-xs font-bold rounded-lg transition-all gap-1.5 whitespace-nowrap shrink-0",
                                 isMyTurn && canDraftNow 
                                   ? "bg-sky-600 hover:bg-sky-500 text-white shadow-[0_2px_8px_rgba(2,132,199,0.25)]" 
-                                  : "bg-slate-100 border border-slate-200 text-slate-400 opacity-60"
+                                  : isPosMaxed
+                                    ? "bg-rose-50 border border-rose-200 text-rose-500 opacity-80"
+                                    : "bg-slate-100 border border-slate-200 text-slate-400 opacity-60"
                               )}
                             >
-                              {isRosterFull && player.position !== 'PICK' ? (
+                              {isPosMaxed ? (
+                                <Lock className="w-3 h-3 shrink-0" />
+                              ) : isRosterFull && player.position !== 'PICK' ? (
                                 <Lock className="w-3 h-3 shrink-0" />
                               ) : isMyTurn ? (
                                 <PlusCircle className="w-3 h-3 shrink-0" />
@@ -237,7 +300,13 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
                                 <Lock className="w-3 h-3 shrink-0" />
                               )}
                               <span className="whitespace-nowrap">
-                                {isRosterFull && player.position !== 'PICK' ? "Cap Full" : isMyTurn ? "Draft" : "Locked"}
+                                {isPosMaxed 
+                                  ? "Max Reached" 
+                                  : isRosterFull && player.position !== 'PICK' 
+                                    ? "Cap Full" 
+                                    : isMyTurn 
+                                      ? "Draft" 
+                                      : "Locked"}
                               </span>
                             </Button>
                           </AlertDialogTrigger>
