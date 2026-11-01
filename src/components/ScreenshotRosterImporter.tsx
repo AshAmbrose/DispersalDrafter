@@ -1,5 +1,18 @@
 "use client";
 
+/**
+ * @file ScreenshotRosterImporter.tsx
+ * @description AI-powered multi-image roster parser and validation interface.
+ * 
+ * ### Capabilities:
+ * - **Multi-file Ingestion**: Accepts sleeper/league screenshot uploads (PNG, JPG, HEIC, WEBP).
+ * - **Client-side Compression**: Downscales large images before network transit using `src/lib/image-compression.ts`.
+ * - **Server Vision Extraction**: Calls `/api/extract-roster` (powered by Google Gemini) to parse names,
+ *   positions, and rookie picks out of league screenshots.
+ * - **Staging & Interactive Review**: Allows commissioners to review extracted assets, adjust rankings,
+ *   fix misrecognized positions, and remove duplicates before committing the pool to Firestore.
+ */
+
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { 
   UploadCloud, 

@@ -1,5 +1,19 @@
 "use client"
 
+/**
+ * @file PlayerTable.tsx
+ * @description Interactive asset pool table supporting searching, positional filtering,
+ * ranking sorts, and turn-authenticated pick execution with double-confirmation dialogs.
+ * 
+ * ### Key Behaviors:
+ * - **Turn Validation**: Drafting actions are strictly locked (`Lock` icon) unless the viewing team
+ *   matches `getCurrentDraftingTeamId()`.
+ * - **Safety Confirmations**: Prompts an alert dialog before committing a selection to prevent accidental clicks.
+ * - **Positional Filtering**: Fast toggles between QB, RB, WR, TE, DEF, PICKS, and ALL.
+ * - **Availability Mode (`hideDrafted`)**: Allows spectator views (such as the `/pool` page)
+ *   to suppress drafted players and display only unselected assets.
+ */
+
 import React, { useState, useMemo } from 'react';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

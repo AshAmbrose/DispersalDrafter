@@ -1,5 +1,21 @@
 "use client"
 
+/**
+ * @file DraftBoard.tsx
+ * @description Real-time live draft board component with 2D desktop matrix and mobile feed.
+ * 
+ * ### Features:
+ * - **Snake / Linear Drafting Matrix**: Automatically reverses round column pick assignments on even rounds
+ *   when `snake: true` is enabled.
+ * - **Faded Position Tile Colors**: Every drafted player's rectangle tile displays a soft pastel tint
+ *   corresponding to their position (QB: Sky, RB: Emerald, WR: Amber, TE: Violet, DEF: Rose, PICK: Orange),
+ *   allowing instant visual identification of positional runs across the entire board.
+ * - **On-the-Clock Visual Indicator**: Highlights the current turn with glowing borders and status tags.
+ * - **Dual Layout**:
+ *   - Desktop: Sticky header with team columns, fixed left round numbers, and horizontal scroll.
+ *   - Mobile: Chronological, round-grouped linear feed optimized for handheld scrolling.
+ */
+
 import React from 'react';
 import { useDraft } from './DraftProvider';
 import { cn } from '@/lib/utils';

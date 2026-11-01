@@ -1,5 +1,23 @@
 "use client";
 
+/**
+ * @file DraftProvider.tsx
+ * @description Central React Context provider managing state synchronization, Firestore listeners,
+ * turn progression logic, pick execution, and role-based permissions for Dispersal Drafter.
+ * 
+ * ### Key Responsibilities:
+ * - **Real-time Firestore Subscriptions**: Listens to the active draft document, subcollections
+ *   (`players`, `teams`, `draftPicks`), and participant assignments.
+ * - **Turn & Clock Calculations**: Calculates which team is on the clock based on pick index, team count,
+ *   and snake draft reversal logic (`getCurrentDraftingTeamId`).
+ * - **Pick Registration (`draftPlayer`)**: Atomically writes pick records, increments `currentPickIndex`,
+ *   and marks players as drafted across all subscriber devices.
+ * - **Auto-Skip & Cap Handling (`skipPick`)**: Automatically advances turns if a team reaches roster cap or passes.
+ * - **Commissioner Safeguards (`isCommissioner`)**: Validates if the authenticated session UID matches
+ *   the draft's `creatorId` or owner membership.
+ * - **Team Claiming (`claimTeam`)**: Validates a private 6-character access code and binds the client to the roster.
+ */
+
 import React, { createContext, useContext, useCallback, useMemo, useEffect, useState, useRef } from 'react';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { 

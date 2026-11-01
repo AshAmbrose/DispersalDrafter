@@ -1,5 +1,20 @@
 "use client"
 
+/**
+ * @file DraftLayout.tsx
+ * @description Unified chrome, sticky header navigation, and role-scoped layout wrapper.
+ * 
+ * ### Architecture & Responsibilities:
+ * - **Top Bar Navigation**: Divided into Zone 1 (Branding/Wordmark), Zone 2 (Tab Links), and Zone 3 (Clock / Quick Action).
+ * - **Role Isolation**:
+ *   - **Commissioner / Manager**: Has access to "Drafts Library", "Configure Draft", and administrative controls.
+ *   - **Drafting Player**: Enters via a private team link (`?code=...`). The "Drafts Library" tab is strictly hidden,
+ *     and the logo links back to "My Picks" rather than the library. Navigation is scoped exclusively to:
+ *     `My Picks`, `Live Board`, `Asset Pool`, and `Roster`.
+ * - **Responsive Sub-Header**: Renders an accessible, horizontally scrolling tab bar on narrow screens (< 768px)
+ *   so navigation is never hidden in mobile views or preview iframes.
+ */
+
 import React, { Suspense } from 'react';
 import Link from 'next/link';
 import { usePathname, useParams, useSearchParams } from 'next/navigation';
