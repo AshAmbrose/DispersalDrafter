@@ -482,7 +482,7 @@ function RosterContent() {
       <div className="flex items-start gap-3 p-4 liquid-glass rounded-2xl border border-slate-200/90 shadow-sm">
         <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
         <p className="text-xs text-slate-600 font-medium leading-relaxed">
-          Starting lineup is automatically populated based on your highest-ranked eligible players to fill the commissioner's configured {starterCount} starting slots. Up to 18 bench players are permitted ({totalRosterCap} total roster spots). Future draft picks do not count against this roster cap. Positional maximum caps prevent drafting beyond league limits.
+          Starting lineup is automatically populated based on your highest-ranked eligible players to fill the commissioner&apos;s configured {starterCount} starting slots. Up to 18 bench players are permitted ({totalRosterCap} total roster spots). Future draft picks do not count against this roster cap. Positional maximum caps prevent drafting beyond league limits.
         </p>
       </div>
     </div>

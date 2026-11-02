@@ -17,7 +17,7 @@
 import React, { useState, useMemo } from 'react';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Search, ArrowUpDown, PlusCircle, CheckCircle2, Lock, AlertCircle } from "lucide-react";
+import { Search, ArrowUpDown, PlusCircle, CheckCircle2, Lock, AlertCircle, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
 import { useDraft } from './DraftProvider';
 import { Player, Position, DEFAULT_ROSTER_REQUIREMENTS } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -52,6 +52,8 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
   const [sortKey, setSortKey] = useState<keyof Player>('rank');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
   const [filterPos, setFilterPos] = useState<Position | 'ALL'>('ALL');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const draftingNowId = getCurrentDraftingTeamId();
@@ -95,6 +97,15 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
       });
   }, [session.players, search, sortKey, sortOrder, filterPos, hideDrafted]);
 
+  const totalItems = filteredPlayers.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+
+  const paginatedPlayers = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredPlayers.slice(start, start + pageSize);
+  }, [filteredPlayers, safePage, pageSize]);
+
   const handleSort = (key: keyof Player) => {
     if (sortKey === key) {
       setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
@@ -102,6 +113,7 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
       setSortKey(key);
       setSortOrder('asc');
     }
+    setCurrentPage(1);
   };
 
   const handleDraftConfirm = async (playerId: string) => {
@@ -138,7 +150,10 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
             placeholder="Filter assets by name..." 
             className="pl-9 h-9 text-xs liquid-glass-input text-slate-900 rounded-xl"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setCurrentPage(1);
+            }}
           />
         </div>
 
@@ -164,7 +179,10 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
                     ? "bg-white text-slate-900 shadow-sm border border-slate-200/80" 
                     : "text-slate-500 hover:text-slate-900 hover:bg-white/60"
                 )}
-                onClick={() => setFilterPos(pos)}
+                onClick={() => {
+                  setFilterPos(pos);
+                  setCurrentPage(1);
+                }}
               >
                 {pos}
               </button>
@@ -226,7 +244,7 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredPlayers.map((player) => {
+              {paginatedPlayers.map((player) => {
                 const isDrafted = !!player.draftedBy;
                 const posKey = player.position.toLowerCase() as keyof typeof rosterReqs.maxPerPosition;
                 const maxForPos = rosterReqs.maxPerPosition?.[posKey];
@@ -356,6 +374,83 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
           </table>
         </div>
       </div>
+
+      {/* Pagination Controls */}
+      {totalItems > 0 && (
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-2 py-1 text-xs text-slate-500">
+          <div className="flex items-center gap-2">
+            <span>
+              Showing <strong className="text-slate-800 font-semibold">{((safePage - 1) * pageSize) + 1}</strong> to{" "}
+              <strong className="text-slate-800 font-semibold">{Math.min(safePage * pageSize, totalItems)}</strong> of{" "}
+              <strong className="text-slate-800 font-semibold">{totalItems}</strong> assets
+            </span>
+            <div className="flex items-center gap-1.5 ml-3">
+              <span className="text-[11px] text-slate-400">Per page:</span>
+              <select
+                aria-label="Assets per page"
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setCurrentPage(1);
+                }}
+                className="h-7 px-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-1 focus:ring-sky-500 shadow-sm"
+              >
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={safePage <= 1}
+              onClick={() => setCurrentPage(1)}
+              className="h-8 w-8 p-0 text-slate-600 rounded-lg border-slate-200 bg-white hover:bg-slate-50"
+              title="First Page"
+            >
+              <ChevronsLeft className="w-3.5 h-3.5" />
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={safePage <= 1}
+              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+              className="h-8 px-2.5 text-xs text-slate-600 rounded-lg border-slate-200 bg-white hover:bg-slate-50 gap-1"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              <span>Prev</span>
+            </Button>
+
+            <span className="px-3 text-xs font-medium text-slate-700">
+              Page {safePage} of {totalPages}
+            </span>
+
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={safePage >= totalPages}
+              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+              className="h-8 px-2.5 text-xs text-slate-600 rounded-lg border-slate-200 bg-white hover:bg-slate-50 gap-1"
+            >
+              <span>Next</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={safePage >= totalPages}
+              onClick={() => setCurrentPage(totalPages)}
+              className="h-8 w-8 p-0 text-slate-600 rounded-lg border-slate-200 bg-white hover:bg-slate-50"
+              title="Last Page"
+            >
+              <ChevronsRight className="w-3.5 h-3.5" />
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

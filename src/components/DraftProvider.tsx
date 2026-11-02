@@ -30,7 +30,8 @@ import {
   where,
   deleteDoc,
   getDocs,
-  updateDoc
+  updateDoc,
+  runTransaction
 } from 'firebase/firestore';
 import { 
   useFirestore, 
@@ -262,12 +263,19 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return matchingTeam.id;
   }, [user?.uid, draftIdFromUrl, teams, db, draftDoc?.creatorId]);
 
-  const skipPick = useCallback((teamId: string) => {
+  const isCommissioner = useMemo(() => {
+    if (!draftIdFromUrl || draftIdFromUrl === 'active') return true;
+    if (!draftDoc) return true;
+    if (!user?.uid) return false;
+    return draftDoc.creatorId === user.uid || draftDoc.members?.[user.uid] === 'owner';
+  }, [draftIdFromUrl, draftDoc, user?.uid]);
+
+  const skipPick = useCallback(async (teamId: string) => {
     if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid || !session.id) return;
 
     const currentPick = session.currentPickIndex;
-    const pickRef = doc(collection(db, 'drafts', draftIdFromUrl, 'draftPicks'));
-    const draftRefUpdate = doc(db, 'drafts', draftIdFromUrl);
+    const dRef = doc(db, 'drafts', draftIdFromUrl);
+    const pickRef = doc(db, 'drafts', draftIdFromUrl, 'draftPicks', `pick-${currentPick}`);
 
     const creatorId = draftDoc?.creatorId || 'unknown';
     const membersMap = draftDoc?.members || { [user.uid]: 'participant' };
@@ -279,49 +287,70 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       playerId: 'PASSED',
       teamId,
       draftId: draftIdFromUrl,
-      id: pickRef.id,
+      id: `pick-${currentPick}`,
       pickedAt: new Date().toISOString(),
       creatorId,
       members: membersMap,
       isPass: true
     };
 
-    setDocumentNonBlocking(pickRef, pickData, { merge: true });
-
-    updateDocumentNonBlocking(draftRefUpdate, { 
-      currentPickIndex: increment(1),
-      updatedAt: serverTimestamp()
-    });
-
-    const team = session.teams.find(t => t.id === teamId);
-    if (team) {
-       sendDraftSummaryUpdateAction({
-        draftName: session.title,
-        commissionerEmail: session.commissionerEmail || '',
-        webhookUrl: session.webhookUrl,
-        picks: [...session.picks.map(p => ({
-          overall: p.overall,
-          teamName: session.teams.find(t => t.id === p.teamId)?.name || p.teamId,
-          playerName: p.isPass ? 'PASSED' : (session.players.find(pl => pl.id === p.playerId)?.name || p.playerId),
-          position: p.isPass ? '-' : (session.players.find(pl => pl.id === p.playerId)?.position || 'N/A')
-        })), {
-          overall: currentPick,
-          teamName: team.name,
-          playerName: 'PASSED',
-          position: '-'
-        }].sort((a,b) => a.overall - b.overall)
-      }).catch((err) => {
-        console.error("Error sending draft summary update after skip:", err);
+    try {
+      let committed = false;
+      await runTransaction(db, async (txn) => {
+        const dSnap = await txn.get(dRef);
+        if (!dSnap.exists()) return;
+        const data = dSnap.data();
+        if (data.currentPickIndex !== currentPick) {
+          // Concurrency protection: Another client has already progressed the draft pick!
+          return;
+        }
+        txn.set(pickRef, pickData, { merge: true });
+        txn.update(dRef, {
+          currentPickIndex: currentPick + 1,
+          updatedAt: serverTimestamp()
+        });
+        committed = true;
       });
+
+      if (!committed) return;
+
+      const team = session.teams.find(t => t.id === teamId);
+      if (team) {
+        sendDraftSummaryUpdateAction({
+          draftName: session.title,
+          commissionerEmail: session.commissionerEmail || '',
+          webhookUrl: session.webhookUrl,
+          picks: [...session.picks.map(p => ({
+            overall: p.overall,
+            teamName: session.teams.find(t => t.id === p.teamId)?.name || p.teamId,
+            playerName: p.isPass ? 'PASSED' : (session.players.find(pl => pl.id === p.playerId)?.name || p.playerId),
+            position: p.isPass ? '-' : (session.players.find(pl => pl.id === p.playerId)?.position || 'N/A')
+          })), {
+            overall: currentPick,
+            teamName: team.name,
+            playerName: 'PASSED',
+            position: '-'
+          }].sort((a,b) => a.overall - b.overall)
+        }).catch((err) => {
+          console.error("Error sending draft summary update after skip:", err);
+        });
+      }
+    } catch (err) {
+      console.error("Error executing atomic skipPick transaction:", err);
     }
   }, [db, draftIdFromUrl, user?.uid, session, draftDoc]);
 
-  // AUTO-SKIP LOGIC: Trigger skip if team is full or has reached position caps for all available assets
+  // AUTO-SKIP LOGIC: Automatically advance if team is full or has reached position caps for all available assets
   useEffect(() => {
     if (!draftIdFromUrl || draftIdFromUrl === 'active' || !session.id || session.id === 'idle') return;
     
     const draftingTeamId = getCurrentDraftingTeamId();
     if (!draftingTeamId) return;
+
+    // Concurrency guard: Only the commissioner client, OR the on-clock participant client if no commissioner is present,
+    // initiates the auto-skip call. Passive spectators or other owners never execute it.
+    const isAuthoritativeClient = isCommissioner || (participantDoc?.teamId === draftingTeamId);
+    if (!isAuthoritativeClient) return;
 
     const currentPick = session.currentPickIndex;
     
@@ -349,7 +378,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       autoSkipRef.current = currentPick;
       skipPick(draftingTeamId);
     }
-  }, [session.currentPickIndex, session.players, session.config.rosterRequirements, session.id, draftIdFromUrl, getCurrentDraftingTeamId, skipPick]);
+  }, [session.currentPickIndex, session.players, session.config.rosterRequirements, session.id, draftIdFromUrl, getCurrentDraftingTeamId, skipPick, isCommissioner, participantDoc?.teamId]);
 
   const initializeDraft = useCallback(async (
     playersList: Player[], 
@@ -362,7 +391,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   ): Promise<string> => {
     if (!user?.uid) throw new Error("Initializing secure session...");
 
-    const batch = writeBatch(db);
+    const initialBatch = writeBatch(db);
     const newDraftRef = doc(collection(db, 'drafts'));
     const dId = newDraftRef.id;
 
@@ -383,12 +412,12 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       creatorId: user.uid,
       members
     };
-    batch.set(newDraftRef, draftData);
+    initialBatch.set(newDraftRef, draftData);
 
     Array.from({ length: teamCount }, (_, i) => {
       const teamId = `team-${i + 1}`;
       const tRef = doc(db, 'drafts', dId, 'teams', teamId);
-      batch.set(tRef, {
+      initialBatch.set(tRef, {
         id: teamId,
         draftId: dId,
         name: `Team ${i + 1}`,
@@ -402,22 +431,37 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
     });
 
-    playersList.forEach((p, idx) => {
-      const playerId = `p-${idx}`;
-      const pRef = doc(db, 'drafts', dId, 'players', playerId);
-      batch.set(pRef, {
-        ...p,
-        id: playerId,
-        draftId: dId,
-        members,
-        creatorId: user.uid
-      });
-    });
-
     try {
-      await batch.commit();
+      // 1. Commit draft document & teams
+      await initialBatch.commit();
+
+      // 2. Commit players in safe chunks of 400 writes (Firestore batch limit is 500)
+      const CHUNK_SIZE = 400;
+      const playerBatches: Promise<void>[] = [];
+
+      for (let i = 0; i < playersList.length; i += CHUNK_SIZE) {
+        const chunk = playersList.slice(i, i + CHUNK_SIZE);
+        const playerBatch = writeBatch(db);
+
+        chunk.forEach((p, offset) => {
+          const idx = i + offset;
+          const playerId = `p-${idx}`;
+          const pRef = doc(db, 'drafts', dId, 'players', playerId);
+          playerBatch.set(pRef, {
+            ...p,
+            id: playerId,
+            draftId: dId,
+            members,
+            creatorId: user.uid
+          });
+        });
+
+        playerBatches.push(playerBatch.commit());
+      }
+
+      await Promise.all(playerBatches);
     } catch (e: any) {
-      console.error("Error committing draft initialization batch:", e);
+      console.error("Error committing draft initialization batches:", e);
       const permissionError = new FirestorePermissionError({
         path: `drafts/${dId}`,
         operation: 'create',
@@ -465,33 +509,39 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const rollbackToPick = useCallback(async (targetPickIndex: number) => {
     if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid) return;
 
-    const batch = writeBatch(db);
     const picksToDelete = session.picks.filter(p => p.overall >= targetPickIndex);
-    
-    picksToDelete.forEach(p => {
-      const pRef = doc(db, 'drafts', draftIdFromUrl, 'draftPicks', p.id);
-      batch.delete(pRef);
-      
-      const playerRef = doc(db, 'drafts', draftIdFromUrl, 'players', p.playerId);
-      batch.update(playerRef, {
-        draftedBy: null,
-        teamId: null,
-        pickNumber: null
-      });
-    });
-
-    const dRef = doc(db, 'drafts', draftIdFromUrl);
-    batch.update(dRef, {
-      currentPickIndex: targetPickIndex,
-      updatedAt: serverTimestamp()
-    });
+    const CHUNK_SIZE = 200; // 200 items * 2 ops = 400 ops (safe under 500 limit)
 
     try {
-      await batch.commit();
+      for (let i = 0; i < picksToDelete.length; i += CHUNK_SIZE) {
+        const chunk = picksToDelete.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach(p => {
+          const pRef = doc(db, 'drafts', draftIdFromUrl, 'draftPicks', p.id);
+          batch.delete(pRef);
+          
+          if (p.playerId !== 'PASSED') {
+            const playerRef = doc(db, 'drafts', draftIdFromUrl, 'players', p.playerId);
+            batch.update(playerRef, {
+              draftedBy: null,
+              teamId: null,
+              pickNumber: null
+            });
+          }
+        });
+        await batch.commit();
+      }
+
+      const dRef = doc(db, 'drafts', draftIdFromUrl);
+      await updateDoc(dRef, {
+        currentPickIndex: targetPickIndex,
+        updatedAt: serverTimestamp()
+      });
+
       toast({ title: "Rollback Successful", description: `Reverted to Pick #${targetPickIndex}` });
     } catch (e: any) {
       console.error("Error during draft rollback:", e);
-      toast({ variant: "destructive", title: "Rollback Failed", description: "Insufficient permissions." });
+      toast({ variant: "destructive", title: "Rollback Failed", description: "Insufficient permissions or network issue." });
     }
   }, [draftIdFromUrl, user?.uid, db, session.picks, toast]);
 
@@ -628,14 +678,6 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!draftIdFromUrl || draftIdFromUrl === 'active') return;
     await deleteDraft(draftIdFromUrl);
   }, [draftIdFromUrl, deleteDraft]);
-
-  const isCommissioner = useMemo(() => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active') return true;
-    if (!draftDoc) return true;
-    if (!user?.uid) return false;
-    return draftDoc.creatorId === user.uid || draftDoc.members?.[user.uid] === 'owner';
-  }, [draftIdFromUrl, draftDoc, user?.uid]);
-
   const contextValue = useMemo(() => ({
     session, 
     myDrafts,
