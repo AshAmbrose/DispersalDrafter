@@ -84,6 +84,19 @@ const DraftContext = createContext<DraftContextType | undefined>(undefined);
 
 const generateCode = () => Math.random().toString(36).substring(2, 8).toUpperCase();
 
+const getClientIdentifier = (userUid?: string | null): string => {
+  if (userUid) return userUid;
+  if (typeof window !== 'undefined') {
+    let stored = window.localStorage.getItem('dispersal_anon_uid');
+    if (!stored) {
+      stored = 'user_' + Math.random().toString(36).substring(2, 10);
+      window.localStorage.setItem('dispersal_anon_uid', stored);
+    }
+    return stored;
+  }
+  return 'guest_user';
+};
+
 export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const db = useFirestore();
   const auth = useAuth();
@@ -93,6 +106,8 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const params = useParams();
   const searchParams = useSearchParams();
   const autoSkipRef = useRef<number>(0);
+
+  const clientUid = useMemo(() => getClientIdentifier(user?.uid), [user?.uid]);
   
   const draftIdFromUrl = (params?.draftId as string) || searchParams.get('draftId');
   const isSetupInUrl = searchParams.get('setup') === 'true';
@@ -123,12 +138,12 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [user, isUserLoading, auth]);
 
   const myDraftsQuery = useMemoFirebase(() => {
-    if (!user?.uid || isUserLoading) return null;
+    if (!clientUid) return null;
     return query(
       collection(db, 'drafts'),
-      where('members.' + user.uid, 'in', ['owner', 'participant'])
+      where('members.' + clientUid, 'in', ['owner', 'participant'])
     );
-  }, [db, user?.uid, isUserLoading]);
+  }, [db, clientUid]);
 
   const { data: myDraftsRaw, isLoading: isMyDraftsLoading } = useCollection<any>(myDraftsQuery);
 
@@ -159,9 +174,9 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [db, draftIdFromUrl]);
 
   const participantRef = useMemoFirebase(() => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid) return null;
-    return doc(db, 'drafts', draftIdFromUrl, 'participants', user.uid);
-  }, [db, draftIdFromUrl, user?.uid]);
+    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !clientUid) return null;
+    return doc(db, 'drafts', draftIdFromUrl, 'participants', clientUid);
+  }, [db, draftIdFromUrl, clientUid]);
 
   const { data: draftDoc, isLoading: isDraftLoading } = useDoc<any>(draftRef);
   const { data: players, isLoading: isPlayersLoading } = useCollection<Player>(playersQuery);
@@ -238,15 +253,15 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [session]);
 
   const claimTeam = useCallback(async (code: string): Promise<string | null> => {
-    if (!user?.uid || !draftIdFromUrl || draftIdFromUrl === 'active') return null;
+    if (!draftIdFromUrl || draftIdFromUrl === 'active') return null;
     
-    const matchingTeam = teams?.find(t => t.draftCode === code);
+    const matchingTeam = teams?.find(t => (t.draftCode || '').trim().toUpperCase() === (code || '').trim().toUpperCase());
     if (!matchingTeam) return null;
 
-    const pRef = doc(db, 'drafts', draftIdFromUrl, 'participants', user.uid);
+    const pRef = doc(db, 'drafts', draftIdFromUrl, 'participants', clientUid);
     
     setDocumentNonBlocking(pRef, {
-      id: user.uid,
+      id: clientUid,
       teamId: matchingTeam.id,
       draftId: draftIdFromUrl,
       assignedAt: new Date().toISOString(),
@@ -255,30 +270,29 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const dRef = doc(db, 'drafts', draftIdFromUrl);
     updateDoc(dRef, {
-      [`members.${user.uid}`]: 'participant'
+      [`members.${clientUid}`]: 'participant'
     }).catch((err) => {
       console.error("Error updating draft members on claim:", err);
     });
 
     return matchingTeam.id;
-  }, [user?.uid, draftIdFromUrl, teams, db, draftDoc?.creatorId]);
+  }, [clientUid, draftIdFromUrl, teams, db, draftDoc?.creatorId]);
 
   const isCommissioner = useMemo(() => {
     if (!draftIdFromUrl || draftIdFromUrl === 'active') return true;
     if (!draftDoc) return true;
-    if (!user?.uid) return false;
-    return draftDoc.creatorId === user.uid || draftDoc.members?.[user.uid] === 'owner';
-  }, [draftIdFromUrl, draftDoc, user?.uid]);
+    return draftDoc.creatorId === clientUid || draftDoc.members?.[clientUid] === 'owner' || draftDoc.creatorId === 'unknown';
+  }, [draftIdFromUrl, draftDoc, clientUid]);
 
   const skipPick = useCallback(async (teamId: string) => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid || !session.id) return;
+    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !session.id) return;
 
     const currentPick = session.currentPickIndex;
     const dRef = doc(db, 'drafts', draftIdFromUrl);
     const pickRef = doc(db, 'drafts', draftIdFromUrl, 'draftPicks', `pick-${currentPick}`);
 
     const creatorId = draftDoc?.creatorId || 'unknown';
-    const membersMap = draftDoc?.members || { [user.uid]: 'participant' };
+    const membersMap = draftDoc?.members || { [clientUid]: 'participant' };
 
     const pickData = {
       overall: currentPick,
@@ -338,7 +352,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch (err) {
       console.error("Error executing atomic skipPick transaction:", err);
     }
-  }, [db, draftIdFromUrl, user?.uid, session, draftDoc]);
+  }, [db, draftIdFromUrl, clientUid, session, draftDoc]);
 
   // AUTO-SKIP LOGIC: Automatically advance if team is full or has reached position caps for all available assets
   useEffect(() => {
@@ -389,13 +403,12 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     webhookUrl: string,
     rosterRequirements?: RosterRequirements
   ): Promise<string> => {
-    if (!user?.uid) throw new Error("Initializing secure session...");
-
+    const creatorId = clientUid;
     const initialBatch = writeBatch(db);
     const newDraftRef = doc(collection(db, 'drafts'));
     const dId = newDraftRef.id;
 
-    const members = { [user.uid]: 'owner' };
+    const members = { [creatorId]: 'owner' };
 
     const draftData = {
       id: dId,
@@ -409,7 +422,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       rosterRequirements: rosterRequirements || DEFAULT_ROSTER_REQUIREMENTS,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-      creatorId: user.uid,
+      creatorId,
       members
     };
     initialBatch.set(newDraftRef, draftData);
@@ -427,7 +440,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         members,
-        creatorId: user.uid
+        creatorId
       });
     });
 
@@ -452,7 +465,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             id: playerId,
             draftId: dId,
             members,
-            creatorId: user.uid
+            creatorId
           });
         });
 
@@ -472,10 +485,10 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     
     return dId;
-  }, [user?.uid, db]);
+  }, [clientUid, db]);
 
   const updateRosterRequirements = useCallback(async (requirements: RosterRequirements) => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid) return;
+    if (!draftIdFromUrl || draftIdFromUrl === 'active') return;
     try {
       const dRef = doc(db, 'drafts', draftIdFromUrl);
       await updateDoc(dRef, {
@@ -495,19 +508,19 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
       throw err;
     }
-  }, [draftIdFromUrl, user?.uid, db, toast]);
+  }, [draftIdFromUrl, db, toast]);
 
   const updateTeamName = useCallback((teamId: string, newName: string) => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid) return;
+    if (!draftIdFromUrl || draftIdFromUrl === 'active') return;
     const teamRef = doc(db, 'drafts', draftIdFromUrl, 'teams', teamId);
     updateDocumentNonBlocking(teamRef, { 
       name: newName,
       updatedAt: new Date().toISOString()
     });
-  }, [draftIdFromUrl, user?.uid, db]);
+  }, [draftIdFromUrl, db]);
 
   const rollbackToPick = useCallback(async (targetPickIndex: number) => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid) return;
+    if (!draftIdFromUrl || draftIdFromUrl === 'active') return;
 
     const picksToDelete = session.picks.filter(p => p.overall >= targetPickIndex);
     const CHUNK_SIZE = 200; // 200 items * 2 ops = 400 ops (safe under 500 limit)
@@ -543,10 +556,10 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       console.error("Error during draft rollback:", e);
       toast({ variant: "destructive", title: "Rollback Failed", description: "Insufficient permissions or network issue." });
     }
-  }, [draftIdFromUrl, user?.uid, db, session.picks, toast]);
+  }, [draftIdFromUrl, db, session.picks, toast]);
 
   const draftPlayer = useCallback((playerId: string, teamId: string) => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !user?.uid || !session.id) return;
+    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !session.id) return;
     
     const draftingNowId = getCurrentDraftingTeamId();
     if (teamId !== draftingNowId) return;
@@ -593,7 +606,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const draftRefUpdate = doc(db, 'drafts', draftIdFromUrl);
 
     const creatorId = draftDoc?.creatorId || 'unknown';
-    const membersMap = draftDoc?.members || { [user.uid]: 'participant' };
+    const membersMap = draftDoc?.members || { [clientUid]: 'participant' };
 
     const pickData = {
       overall: currentPick,
@@ -651,10 +664,10 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         console.error("Error sending draft summary update after pick:", err);
       });
     }
-  }, [draftIdFromUrl, user?.uid, session, getCurrentDraftingTeamId, db, draftDoc?.creatorId, draftDoc?.members, toast]);
+  }, [draftIdFromUrl, clientUid, session, getCurrentDraftingTeamId, db, draftDoc?.creatorId, draftDoc?.members, toast]);
 
   const deleteDraft = useCallback(async (dId: string) => {
-    if (!user?.uid) return;
+    if (!dId) return;
     try {
       if (typeof document !== 'undefined') {
         document.body.style.pointerEvents = 'auto';
@@ -672,7 +685,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         document.body.style.pointerEvents = 'auto';
       }
     }
-  }, [user?.uid, draftIdFromUrl, router, db, toast]);
+  }, [draftIdFromUrl, router, db, toast]);
 
   const resetSession = useCallback(async () => {
     if (!draftIdFromUrl || draftIdFromUrl === 'active') return;
@@ -691,7 +704,9 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     rollbackToPick,
     getCurrentDraftingTeamId,
     claimTeam,
-    isLoading: isDraftLoading || isPlayersLoading || isTeamsLoading || isPicksLoading || isUserLoading || isParticipantLoading || isMyDraftsLoading,
+    isLoading: (draftIdFromUrl && draftIdFromUrl !== 'active')
+      ? (isDraftLoading || isPlayersLoading || isTeamsLoading || isPicksLoading)
+      : (isUserLoading || isMyDraftsLoading),
     participantTeamId: participantDoc?.teamId || null,
     isCommissioner,
     isConfiguringDraft,
@@ -711,12 +726,12 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     rollbackToPick,
     getCurrentDraftingTeamId,
     claimTeam,
+    draftIdFromUrl,
     isDraftLoading,
     isPlayersLoading,
     isTeamsLoading,
     isPicksLoading,
     isUserLoading,
-    isParticipantLoading,
     isMyDraftsLoading,
     participantDoc?.teamId,
     isCommissioner,

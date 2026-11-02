@@ -23,16 +23,18 @@ function DraftContent() {
 
   const claimedCodeRef = useRef<string>('');
 
+  const normalizedCode = (draftCode || '').trim().toUpperCase();
+
   // Sync the participant record once if the URL code implies a different team than currently stored
   useEffect(() => {
-    if (!mounted || !draftCode || isLoading) return;
-    if (claimedCodeRef.current === draftCode) return;
+    if (!mounted || !normalizedCode || isLoading || session.teams.length === 0) return;
+    if (claimedCodeRef.current === normalizedCode) return;
 
-    const urlTeam = session.teams.find(t => t.draftCode === draftCode);
+    const urlTeam = session.teams.find(t => (t.draftCode || '').trim().toUpperCase() === normalizedCode);
     if (urlTeam && participantTeamId !== urlTeam.id) {
-      claimedCodeRef.current = draftCode;
+      claimedCodeRef.current = normalizedCode;
       setIsClaiming(true);
-      claimTeam(draftCode)
+      claimTeam(normalizedCode)
         .catch((err) => {
           console.error("Failed to claim team from draft code:", err);
           claimedCodeRef.current = '';
@@ -41,10 +43,10 @@ function DraftContent() {
           setIsClaiming(false);
         });
     }
-  }, [mounted, draftCode, participantTeamId, isLoading, claimTeam, session.teams]);
+  }, [mounted, normalizedCode, participantTeamId, isLoading, claimTeam, session.teams]);
 
   // Determine which team to show. Priority: URL Code > Stored Participant ID
-  const urlTeam = session.teams.find(t => t.draftCode === draftCode);
+  const urlTeam = session.teams.find(t => (t.draftCode || '').trim().toUpperCase() === normalizedCode);
   const activeTeamId = urlTeam ? urlTeam.id : participantTeamId;
   const currentTeam = session.teams.find(t => t.id === activeTeamId);
   
@@ -52,7 +54,7 @@ function DraftContent() {
   const draftingNowId = getCurrentDraftingTeamId();
   const isMyTurn = currentTeam?.id === draftingNowId;
 
-  if (!mounted || isLoading || (isClaiming && !currentTeam)) {
+  if (!mounted || isLoading || session.teams.length === 0 || (isClaiming && !currentTeam)) {
     return (
       <div className="flex flex-col items-center justify-center py-24 gap-4">
         <Loader2 className="w-8 h-8 text-sky-600 animate-spin" />
@@ -63,7 +65,7 @@ function DraftContent() {
     );
   }
 
-  if (!currentTeam && draftCode) {
+  if (!currentTeam && normalizedCode) {
     return (
       <div className="p-12 text-center">
         <Alert variant="destructive" className="max-w-md mx-auto liquid-glass border-rose-300 text-rose-800 bg-rose-50/80 shadow-sm">

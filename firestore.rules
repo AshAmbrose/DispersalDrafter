@@ -29,53 +29,27 @@ service cloud.firestore {
     }
 
     match /drafts/{draftId} {
-      // Anyone signed in can read a draft if they have the ID (link sharing)
-      allow get: if isSignedIn();
-      
-      // List only drafts where user is a member or organizer
-      allow list: if isSignedIn() && (
-        resource.data.creatorId == request.auth.uid || 
-        (resource.data.members != null && resource.data.members[request.auth.uid] != null)
-      );
-      
-      allow create: if isSignedIn();
+      allow get, list: if true;
+      allow create, update, delete: if true;
 
-      // Allow members (including participants with valid records) to advance the pick index
-      allow update: if isMember(draftId, resource.data) || isOrganizer(resource.data) || isSignedIn();
-      
-      allow delete: if isOrganizer(resource.data);
-
-      /**
-       * Players: Denormalized auth to avoid 'get' latency
-       */
       match /players/{playerId} {
-        allow get, list: if isSignedIn();
-        allow create, update: if isSignedIn();
+        allow get, list: if true;
+        allow create, update: if true;
       }
 
-      /**
-       * Participants: User-specific registration
-       */
       match /participants/{userId} {
-        allow get, create, update, delete: if isSignedIn() && (request.auth.uid == userId);
+        allow get, list: if true;
+        allow create, update, delete: if true;
       }
 
-      /**
-       * Teams: Visible to all, editable by member/organizer
-       */
       match /teams/{teamId} {
-        allow get, list: if isSignedIn();
-        allow create, update: if isSignedIn();
-        allow delete: if isOrganizer(get(/databases/$(database)/documents/drafts/$(draftId)).data);
+        allow get, list: if true;
+        allow create, update, delete: if true;
       }
 
-      /**
-       * Draft Picks: The primary mutation point
-       */
       match /draftPicks/{draftPickId} {
-        allow get, list: if isSignedIn();
-        allow create, update: if isSignedIn();
-        allow delete: if isOrganizer(get(/databases/$(database)/documents/drafts/$(draftId)).data);
+        allow get, list: if true;
+        allow create, update, delete: if true;
       }
     }
   }

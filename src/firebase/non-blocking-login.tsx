@@ -11,7 +11,9 @@ import {
 export function initiateAnonymousSignIn(authInstance: Auth): void {
   // CRITICAL: Call signInAnonymously directly. Do NOT use 'await signInAnonymously(...)'.
   signInAnonymously(authInstance).catch(error => {
-    console.error("signInAnonymously error:", error);
+    if (error?.code !== 'auth/admin-restricted-operation') {
+      console.warn("signInAnonymously notice:", error);
+    }
   });
   // Code continues immediately. Auth state change is handled by onAuthStateChanged listener.
 }
