@@ -12,7 +12,7 @@ Dispersal Drafter coordinates complex multi-team dynasty fantasy football disper
   - Real-time multi-team snake drafting with pick timers, on-the-clock indicators, and automatic turn progression.
   - Full-tile faded position color backgrounds (Quarterback: Sky Blue, Running Back: Emerald Green, Wide Receiver: Amber Gold, Tight End: Violet Purple, Defense: Rose Red, Rookie Draft Picks: Orange) for immediate visual identification of positional runs across rounds.
 - **Role-Scoped Access Control**:
-  - **Commissioner View**: Full administrative control, CSV and AI screenshot roster pool ingestion, team slot configuration, pick rollbacks, turn skips, and export capabilities.
+  - **Commissioner View**: Full administrative control, CSV and AI screenshot roster pool ingestion, team slot configuration, pick rollbacks, and export capabilities.
   - **Drafting Player View**: Individual managers access their assigned team via secure private links (`/draft/{id}?code={code}`). Navigation is scoped exclusively to **My Picks**, **Live Board**, **Asset Pool**, and **Roster**. The Drafts Library and commissioner tools are completely hidden and protected.
   - **Public Spectator View**: Read-only live board and asset pool for league observers.
 - **AI-Powered Screenshot Ingestion**:
@@ -41,7 +41,7 @@ For an in-depth architectural breakdown, see [docs/ARCHITECTURE.md](docs/ARCHITE
 
 ## Tech Stack
 
-- **Framework**: [Next.js 15](https://nextjs.org/) (App Router, Server Components & Server Actions)
+- **Framework**: [Next.js 15](https://nextjs.org/) (App Router and API routes)
 - **UI & Styling**: [React 19](https://react.dev/), [Tailwind CSS](https://tailwindcss.com/)
 - **Icons**: [Lucide React](https://lucide.dev/)
 - **Persistence & Realtime**: [Firebase Firestore](https://firebase.google.com/)
@@ -55,14 +55,15 @@ For an in-depth architectural breakdown, see [docs/ARCHITECTURE.md](docs/ARCHITE
 ### Prerequisites
 
 - Node.js 20 or higher
-- npm, pnpm, or yarn
+- npm (the repo ships a `package-lock.json`; other package managers are untested)
+- A Google Gemini API key, only if you want AI screenshot import (CSV import works without one)
 
 ### Installation & Setup
 
 1. **Clone the repository**:
    ```bash
-   git clone https://github.com/example/dispersal-drafter.git
-   cd dispersal-drafter
+   git clone https://github.com/AshAmbrose/DispersalDrafter.git
+   cd DispersalDrafter
    ```
 
 2. **Install dependencies**:
@@ -70,17 +71,62 @@ For an in-depth architectural breakdown, see [docs/ARCHITECTURE.md](docs/ARCHITE
    npm install
    ```
 
-3. **Configure environment variables**:
+3. **Create a Firebase project** (free Spark plan is enough):
+   1. In the [Firebase console](https://console.firebase.google.com/), create a project.
+   2. Add a **Web app** (the `</>` icon) and keep its config values handy.
+   3. Go to **Build > Firestore Database** and create a database. Note its ID: `(default)` unless you
+      created a named database.
+   4. Open the database's **Rules** tab, paste in the contents of [firestore.rules](firestore.rules),
+      and publish. The repo has no `firebase.json`, so deploying through the console is the simplest route.
+
+   > **Security note:** the bundled `firestore.rules` currently allows anyone who can reach the app to
+   > read, write and delete draft data (`allow ... if true`). Commissioner/player/spectator roles are
+   > enforced in the UI only, not by the database. Treat links and the Firebase config as public, and
+   > tighten the rules before running anything you care about on a publicly reachable deployment.
+
+4. **Configure environment variables**:
    ```bash
    cp .env.example .env.local
    ```
-   Add your server-side API key (`GEMINI_API_KEY` for AI roster extraction).
+   Fill in the `NEXT_PUBLIC_FIREBASE_*` values from step 3 (project ID, app ID and API key are
+   required; leave the database ID empty to use `(default)`). If any required value is missing, the
+   app falls back to the committed `firebase-applet-config.json`, which is the author's own Google AI
+   Studio project, so **set these before running the app** or you will be using someone else's database.
+   These values are baked in at build time: restart `npm run dev` or rebuild after changing them.
 
-4. **Launch development server**:
+   Set `GEMINI_API_KEY` in `.env.local` to enable AI screenshot import. The server also accepts
+   `GOOGLE_GENAI_API_KEY` as an alternative name, so you only need one of the two. The key is read
+   server-side only and is never sent to the browser. Without it, screenshot import returns an error
+   and CSV import still works.
+
+   > **Cost note:** each screenshot import makes a Gemini API call. The app uses Gemini Flash-Lite
+   > models to keep this cheap, but check [Google's current pricing](https://ai.google.dev/gemini-api/docs/pricing).
+
+5. **Launch development server**:
    ```bash
    npm run dev
    ```
    Open [http://localhost:3000](http://localhost:3000) in your browser.
+
+---
+
+## Running a Draft
+
+1. **Create the draft** (commissioner, on `/`): choose *New Draft*, then set the name, number of teams,
+   rounds, and roster requirements (starting lineup slots and per-position caps). The last step
+   reviews the setup and launches the draft.
+2. **Load the asset pool**: either upload a CSV or import roster screenshots.
+   - **CSV**: the header row must be `Rank,Name,Position,Age`. `Position` must be one of
+     `QB, RB, WR, TE, DEF, PICK`. `Age` may be a number or `N/A`; for picks use the 4-digit year.
+     Empty rows are skipped and invalid rows are reported with their row number.
+     See [docs/sample-pool.csv](docs/sample-pool.csv).
+   - **Screenshots**: upload roster screenshots (Sleeper, MFL, ESPN, Yahoo) and review the extracted
+     table before committing. Traded-away picks are separated out and discounted.
+3. **Share links**: the commissioner view lists a private link per team (`/draft/{id}?code={code}`).
+   Send each manager their own link. There is also a read-only spectator link for the live board.
+4. **Draft**: teams pick when on the clock. Teams that are full or capped on every remaining asset are
+   skipped automatically. The commissioner can roll back to an earlier pick.
+5. **Export**: download the results as CSV from the drafts library or the active draft.
 
 ---
 
