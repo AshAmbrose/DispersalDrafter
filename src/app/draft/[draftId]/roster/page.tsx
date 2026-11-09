@@ -8,18 +8,7 @@ import { ClipboardList, Loader2, Info, Star, Archive, CalendarDays, User, Lock, 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { cn } from '@/lib/utils';
 import { Position, Player, RosterRequirements, DEFAULT_ROSTER_REQUIREMENTS } from '@/lib/types';
-
-const getPositionStyle = (pos: Position) => {
-  switch (pos) {
-    case 'QB': return 'text-sky-700 bg-sky-50 border-sky-200';
-    case 'RB': return 'text-emerald-700 bg-emerald-50 border-emerald-200';
-    case 'WR': return 'text-amber-800 bg-amber-50 border-amber-200';
-    case 'TE': return 'text-violet-700 bg-violet-50 border-violet-200';
-    case 'DEF': return 'text-rose-700 bg-rose-50 border-rose-200';
-    case 'PICK': return 'text-orange-800 bg-orange-50 border-orange-200';
-    default: return 'text-slate-700 bg-slate-50 border-slate-200';
-  }
-};
+import { getPositionStyle } from '@/lib/position-styles';
 
 interface RosterSlot {
   id: string;

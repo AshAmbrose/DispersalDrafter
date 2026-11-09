@@ -21,55 +21,14 @@ import { useDraft } from './DraftProvider';
 import { cn } from '@/lib/utils';
 import { Position } from '@/lib/types';
 import { ScrollArea } from '@/components/ui/scroll-area';
-
-const getPositionTileStyle = (pos: Position) => {
-  switch (pos) {
-    case 'QB': 
-      return 'bg-sky-100/60 hover:bg-sky-100/85 border-sky-200/80 text-sky-950';
-    case 'RB': 
-      return 'bg-emerald-100/60 hover:bg-emerald-100/85 border-emerald-200/80 text-emerald-950';
-    case 'WR': 
-      return 'bg-amber-100/60 hover:bg-amber-100/85 border-amber-200/80 text-amber-950';
-    case 'TE': 
-      return 'bg-violet-100/60 hover:bg-violet-100/85 border-violet-200/80 text-violet-950';
-    case 'DEF': 
-      return 'bg-rose-100/60 hover:bg-rose-100/85 border-rose-200/80 text-rose-950';
-    case 'PICK': 
-      return 'bg-orange-100/60 hover:bg-orange-100/85 border-orange-200/80 text-orange-950';
-    default: 
-      return 'bg-slate-100/60 hover:bg-slate-100/85 border-slate-200/80 text-slate-950';
-  }
-};
-
-const getPositionBadgeStyle = (pos: Position) => {
-  switch (pos) {
-    case 'QB': return 'text-sky-800 bg-white/80 border-sky-300 shadow-2xs';
-    case 'RB': return 'text-emerald-800 bg-white/80 border-emerald-300 shadow-2xs';
-    case 'WR': return 'text-amber-900 bg-white/80 border-amber-300 shadow-2xs';
-    case 'TE': return 'text-violet-800 bg-white/80 border-violet-300 shadow-2xs';
-    case 'DEF': return 'text-rose-800 bg-white/80 border-rose-300 shadow-2xs';
-    case 'PICK': return 'text-orange-900 bg-white/80 border-orange-300 shadow-2xs';
-    default: return 'text-slate-700 bg-white/80 border-slate-300 shadow-2xs';
-  }
-};
-
-const getPositionStyle = (pos: Position) => {
-  switch (pos) {
-    case 'QB': return 'text-sky-700 bg-sky-50 border-sky-200';
-    case 'RB': return 'text-emerald-700 bg-emerald-50 border-emerald-200';
-    case 'WR': return 'text-amber-800 bg-amber-50 border-amber-200';
-    case 'TE': return 'text-violet-700 bg-violet-50 border-violet-200';
-    case 'DEF': return 'text-rose-700 bg-rose-50 border-rose-200';
-    case 'PICK': return 'text-orange-800 bg-orange-50 border-orange-200';
-    default: return 'text-slate-700 bg-slate-50 border-slate-200';
-  }
-};
+import { getPositionTileStyle, getPositionBadgeStyle } from '@/lib/position-styles';
 
 export const DraftBoard: React.FC = () => {
-  const { session } = useDraft();
+  const { session, playerById, pickByOverall } = useDraft();
   
   const rounds = Array.from({ length: session.config?.rounds || 10 }, (_, i) => i + 1);
-  const teams = [...session.teams].sort((a, b) => a.id.localeCompare(b.id));
+  // session.teams is already sorted by id in DraftProvider.
+  const teams = session.teams;
   const numTeams = teams.length;
 
   if (!numTeams) return (
@@ -123,8 +82,8 @@ export const DraftBoard: React.FC = () => {
                    overallPick = (round - 1) * numTeams + (colIdx + 1);
                 }
 
-                const pick = session.picks.find(p => p.overall === overallPick);
-                const player = (pick && !pick.isPass) ? session.players.find(p => p.id === pick.playerId) : null;
+                const pick = pickByOverall.get(overallPick);
+                const player = (pick && !pick.isPass) ? playerById.get(pick.playerId) : null;
                 const isCurrent = overallPick === session.currentPickIndex;
                 const isPass = pick?.isPass;
 
@@ -201,8 +160,8 @@ export const DraftBoard: React.FC = () => {
                     const teamIdx = (session.config?.snake && isEvenRound) ? (numTeams - 1 - rel) : rel;
                     const team = teams[teamIdx];
 
-                    const pick = session.picks.find(p => p.overall === overallPick);
-                    const player = (pick && !pick.isPass) ? session.players.find(p => p.id === pick.playerId) : null;
+                    const pick = pickByOverall.get(overallPick);
+                    const player = (pick && !pick.isPass) ? playerById.get(pick.playerId) : null;
                     const isCurrent = overallPick === session.currentPickIndex;
                     const isPass = pick?.isPass;
 

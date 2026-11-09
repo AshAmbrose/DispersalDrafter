@@ -33,21 +33,11 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-
-const getPositionStyle = (pos: Position) => {
-  switch (pos) {
-    case 'QB': return 'text-sky-700 bg-sky-50 border-sky-200';
-    case 'RB': return 'text-emerald-700 bg-emerald-50 border-emerald-200';
-    case 'WR': return 'text-amber-800 bg-amber-50 border-amber-200';
-    case 'TE': return 'text-violet-700 bg-violet-50 border-violet-200';
-    case 'DEF': return 'text-rose-700 bg-rose-50 border-rose-200';
-    case 'PICK': return 'text-orange-800 bg-orange-50 border-orange-200';
-    default: return 'text-slate-700 bg-slate-50 border-slate-200';
-  }
-};
+import { getPositionStyle } from '@/lib/position-styles';
+import { buildTeamCounts, getRosterLimit } from '@/lib/roster-rules';
 
 export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> = ({ teamId, hideDrafted = false }) => {
-  const { session, draftPlayer, getCurrentDraftingTeamId } = useDraft();
+  const { session, teamById, draftPlayer, getCurrentDraftingTeamId } = useDraft();
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState<keyof Player>('rank');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
@@ -60,26 +50,14 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
   const isMyTurn = teamId === draftingNowId;
 
   const rosterReqs = session.config.rosterRequirements || DEFAULT_ROSTER_REQUIREMENTS;
-  const starterSlotsCount = useMemo(() => {
-    return Object.values(rosterReqs.starters || {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
-  }, [rosterReqs.starters]);
-  const rosterPlayerLimit = (starterSlotsCount > 0 ? starterSlotsCount : 10) + 18;
+  const rosterPlayerLimit = useMemo(() => getRosterLimit(rosterReqs), [rosterReqs]);
 
-  const currentTeamPlayersCount = useMemo(() => {
-    if (!teamId) return 0;
-    return session.players.filter(p => p.draftedBy === teamId && p.position !== 'PICK').length;
+  const thisTeamCounts = useMemo(() => {
+    if (!teamId) return null;
+    return buildTeamCounts(session.players).get(teamId) ?? { rosterCount: 0, byPosition: {} };
   }, [session.players, teamId]);
-
-  const teamPositionCounts = useMemo(() => {
-    if (!teamId) return {} as Record<string, number>;
-    const counts: Record<string, number> = {};
-    session.players.forEach(p => {
-      if (p.draftedBy === teamId) {
-        counts[p.position] = (counts[p.position] || 0) + 1;
-      }
-    });
-    return counts;
-  }, [session.players, teamId]);
+  const currentTeamPlayersCount = thisTeamCounts?.rosterCount ?? 0;
+  const teamPositionCounts: Record<string, number> = thisTeamCounts?.byPosition ?? {};
 
   const isRosterFull = currentTeamPlayersCount >= rosterPlayerLimit;
 
@@ -277,7 +255,7 @@ export const PlayerTable: React.FC<{ teamId?: string; hideDrafted?: boolean }> =
                       {isDrafted ? (
                         <span className="text-[11px] font-medium text-slate-500 flex items-center gap-1 whitespace-nowrap">
                           <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
-                          <span>{session.teams.find(t => t.id === player.draftedBy)?.name || 'Drafted'}</span>
+                          <span>{teamById.get(player.draftedBy ?? "")?.name || 'Drafted'}</span>
                         </span>
                       ) : isPosMaxed ? (
                         <span className="text-[11px] text-rose-600 font-mono font-semibold whitespace-nowrap">

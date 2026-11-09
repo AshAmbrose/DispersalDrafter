@@ -49,9 +49,15 @@ import {
 import { Player, Team, Pick, DraftSession, RosterRequirements, DEFAULT_ROSTER_REQUIREMENTS } from '@/lib/types';
 import { sendDraftSummaryUpdateAction } from '@/app/actions/draft-actions';
 import { useToast } from "@/hooks/use-toast";
+import { buildTeamCounts, getDraftBlock } from '@/lib/roster-rules';
+import { buildSummaryPicks } from '@/lib/draft-summary';
 
 interface DraftContextType {
   session: DraftSession;
+  /** O(1) lookups, rebuilt only when the underlying Firestore data changes. */
+  playerById: Map<string, Player>;
+  teamById: Map<string, Team>;
+  pickByOverall: Map<number, Pick>;
   myDrafts: any[] | null;
   draftPlayer: (playerId: string, teamId: string) => void;
   skipPick: (teamId: string) => void;
@@ -110,6 +116,8 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const clientUid = useMemo(() => getClientIdentifier(user?.uid), [user?.uid]);
   
   const draftIdFromUrl = (params?.draftId as string) || searchParams.get('draftId');
+  // The route placeholder 'active' means "no draft selected".
+  const activeDraftId = draftIdFromUrl && draftIdFromUrl !== 'active' ? draftIdFromUrl : null;
   const isSetupInUrl = searchParams.get('setup') === 'true';
   const [isConfiguringDraft, setIsConfiguringDraft] = useState(isSetupInUrl);
 
@@ -156,27 +164,27 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, [myDraftsRaw]);
 
-  const draftRef = useMemoFirebase(() => (draftIdFromUrl && draftIdFromUrl !== 'active' ? doc(db, 'drafts', draftIdFromUrl) : null), [db, draftIdFromUrl]);
+  const draftRef = useMemoFirebase(() => (activeDraftId ? doc(db, 'drafts', activeDraftId) : null), [db, activeDraftId]);
   
   const playersQuery = useMemoFirebase(() => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active') return null;
-    return query(collection(db, 'drafts', draftIdFromUrl, 'players'));
-  }, [db, draftIdFromUrl]);
+    if (!activeDraftId) return null;
+    return query(collection(db, 'drafts', activeDraftId, 'players'));
+  }, [db, activeDraftId]);
 
   const teamsQuery = useMemoFirebase(() => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active') return null;
-    return query(collection(db, 'drafts', draftIdFromUrl, 'teams'));
-  }, [db, draftIdFromUrl]);
+    if (!activeDraftId) return null;
+    return query(collection(db, 'drafts', activeDraftId, 'teams'));
+  }, [db, activeDraftId]);
 
   const picksQuery = useMemoFirebase(() => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active') return null;
-    return query(collection(db, 'drafts', draftIdFromUrl, 'draftPicks'));
-  }, [db, draftIdFromUrl]);
+    if (!activeDraftId) return null;
+    return query(collection(db, 'drafts', activeDraftId, 'draftPicks'));
+  }, [db, activeDraftId]);
 
   const participantRef = useMemoFirebase(() => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !clientUid) return null;
-    return doc(db, 'drafts', draftIdFromUrl, 'participants', clientUid);
-  }, [db, draftIdFromUrl, clientUid]);
+    if (!activeDraftId || !clientUid) return null;
+    return doc(db, 'drafts', activeDraftId, 'participants', clientUid);
+  }, [db, activeDraftId, clientUid]);
 
   const { data: draftDoc, isLoading: isDraftLoading } = useDoc<any>(draftRef);
   const { data: players, isLoading: isPlayersLoading } = useCollection<Player>(playersQuery);
@@ -200,9 +208,9 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     };
 
-    const sortedPlayers = (players || []).sort((a, b) => a.name.localeCompare(b.name));
-    const sortedTeams = (teams || []).sort((a, b) => a.id.localeCompare(b.id));
-    const sortedPicks = (picks || []).sort((a, b) => a.overall - b.overall);
+    const sortedPlayers = [...(players || [])].sort((a, b) => a.name.localeCompare(b.name));
+    const sortedTeams = [...(teams || [])].sort((a, b) => a.id.localeCompare(b.id));
+    const sortedPicks = [...(picks || [])].sort((a, b) => a.overall - b.overall);
 
     let lastPickAt: string | null = null;
     if (draftDoc.updatedAt) {
@@ -233,6 +241,11 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, [draftDoc, players, teams, picks]);
 
+  const playerById = useMemo(() => new Map(session.players.map(p => [p.id, p])), [session.players]);
+  const teamById = useMemo(() => new Map(session.teams.map(t => [t.id, t])), [session.teams]);
+  const pickByOverall = useMemo(() => new Map(session.picks.map(p => [p.overall, p])), [session.picks]);
+  const teamCounts = useMemo(() => buildTeamCounts(session.players), [session.players]);
+
   const getCurrentDraftingTeamId = useCallback(() => {
     if (!session.teams.length) return null;
     
@@ -253,22 +266,22 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [session]);
 
   const claimTeam = useCallback(async (code: string): Promise<string | null> => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active') return null;
+    if (!activeDraftId) return null;
     
     const matchingTeam = teams?.find(t => (t.draftCode || '').trim().toUpperCase() === (code || '').trim().toUpperCase());
     if (!matchingTeam) return null;
 
-    const pRef = doc(db, 'drafts', draftIdFromUrl, 'participants', clientUid);
+    const pRef = doc(db, 'drafts', activeDraftId, 'participants', clientUid);
     
     setDocumentNonBlocking(pRef, {
       id: clientUid,
       teamId: matchingTeam.id,
-      draftId: draftIdFromUrl,
+      draftId: activeDraftId,
       assignedAt: new Date().toISOString(),
       creatorId: draftDoc?.creatorId || 'unknown'
     }, { merge: true });
 
-    const dRef = doc(db, 'drafts', draftIdFromUrl);
+    const dRef = doc(db, 'drafts', activeDraftId);
     updateDoc(dRef, {
       [`members.${clientUid}`]: 'participant'
     }).catch((err) => {
@@ -276,20 +289,20 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
 
     return matchingTeam.id;
-  }, [clientUid, draftIdFromUrl, teams, db, draftDoc?.creatorId]);
+  }, [clientUid, activeDraftId, teams, db, draftDoc?.creatorId]);
 
   const isCommissioner = useMemo(() => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active') return true;
+    if (!activeDraftId) return true;
     if (!draftDoc) return true;
     return draftDoc.creatorId === clientUid || draftDoc.members?.[clientUid] === 'owner' || draftDoc.creatorId === 'unknown';
-  }, [draftIdFromUrl, draftDoc, clientUid]);
+  }, [activeDraftId, draftDoc, clientUid]);
 
   const skipPick = useCallback(async (teamId: string) => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !session.id) return;
+    if (!activeDraftId || !session.id) return;
 
     const currentPick = session.currentPickIndex;
-    const dRef = doc(db, 'drafts', draftIdFromUrl);
-    const pickRef = doc(db, 'drafts', draftIdFromUrl, 'draftPicks', `pick-${currentPick}`);
+    const dRef = doc(db, 'drafts', activeDraftId);
+    const pickRef = doc(db, 'drafts', activeDraftId, 'draftPicks', `pick-${currentPick}`);
 
     const creatorId = draftDoc?.creatorId || 'unknown';
     const membersMap = draftDoc?.members || { [clientUid]: 'participant' };
@@ -300,7 +313,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       pickNumber: currentPick,
       playerId: 'PASSED',
       teamId,
-      draftId: draftIdFromUrl,
+      draftId: activeDraftId,
       id: `pick-${currentPick}`,
       pickedAt: new Date().toISOString(),
       creatorId,
@@ -328,23 +341,18 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       if (!committed) return;
 
-      const team = session.teams.find(t => t.id === teamId);
+      const team = teamById.get(teamId);
       if (team) {
         sendDraftSummaryUpdateAction({
           draftName: session.title,
           commissionerEmail: session.commissionerEmail || '',
           webhookUrl: session.webhookUrl,
-          picks: [...session.picks.map(p => ({
-            overall: p.overall,
-            teamName: session.teams.find(t => t.id === p.teamId)?.name || p.teamId,
-            playerName: p.isPass ? 'PASSED' : (session.players.find(pl => pl.id === p.playerId)?.name || p.playerId),
-            position: p.isPass ? '-' : (session.players.find(pl => pl.id === p.playerId)?.position || 'N/A')
-          })), {
+          picks: buildSummaryPicks(session.picks, playerById, teamById, {
             overall: currentPick,
             teamName: team.name,
             playerName: 'PASSED',
             position: '-'
-          }].sort((a,b) => a.overall - b.overall)
+          })
         }).catch((err) => {
           console.error("Error sending draft summary update after skip:", err);
         });
@@ -352,11 +360,11 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch (err) {
       console.error("Error executing atomic skipPick transaction:", err);
     }
-  }, [db, draftIdFromUrl, clientUid, session, draftDoc]);
+  }, [db, activeDraftId, clientUid, session, draftDoc, teamById, playerById]);
 
   // AUTO-SKIP LOGIC: Automatically advance if team is full or has reached position caps for all available assets
   useEffect(() => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !session.id || session.id === 'idle') return;
+    if (!activeDraftId || !session.id || session.id === 'idle') return;
     
     const draftingTeamId = getCurrentDraftingTeamId();
     if (!draftingTeamId) return;
@@ -372,27 +380,24 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (autoSkipRef.current === currentPick) return;
 
     const rosterReqs = session.config.rosterRequirements || DEFAULT_ROSTER_REQUIREMENTS;
-    const teamPlayersCount = session.players.filter(p => p.draftedBy === draftingTeamId && p.position !== 'PICK').length;
-    const starterSlotsCount = Object.values(rosterReqs.starters || {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
-    const rosterLimit = (starterSlotsCount > 0 ? starterSlotsCount : 10) + 18;
+    const counts = teamCounts.get(draftingTeamId);
 
-    const availableAssets = session.players.filter(p => !p.draftedBy);
-    const canDraftAny = availableAssets.some(p => {
-      if (p.position !== 'PICK' && teamPlayersCount >= rosterLimit) return false;
-      const posKey = p.position.toLowerCase() as keyof typeof rosterReqs.maxPerPosition;
-      const maxForPos = rosterReqs.maxPerPosition?.[posKey];
-      if (maxForPos !== null && maxForPos !== undefined && maxForPos > 0) {
-        const currentCount = session.players.filter(pl => pl.draftedBy === draftingTeamId && pl.position === p.position).length;
-        if (currentCount >= maxForPos) return false;
+    let hasAvailable = false;
+    let canDraftAny = false;
+    for (const p of session.players) {
+      if (p.draftedBy) continue;
+      hasAvailable = true;
+      if (!getDraftBlock(p, counts, rosterReqs)) {
+        canDraftAny = true;
+        break;
       }
-      return true;
-    });
+    }
 
-    if (availableAssets.length > 0 && !canDraftAny) {
+    if (hasAvailable && !canDraftAny) {
       autoSkipRef.current = currentPick;
       skipPick(draftingTeamId);
     }
-  }, [session.currentPickIndex, session.players, session.config.rosterRequirements, session.id, draftIdFromUrl, getCurrentDraftingTeamId, skipPick, isCommissioner, participantDoc?.teamId]);
+  }, [session.currentPickIndex, session.players, session.config.rosterRequirements, session.id, activeDraftId, teamCounts, getCurrentDraftingTeamId, skipPick, isCommissioner, participantDoc?.teamId]);
 
   const initializeDraft = useCallback(async (
     playersList: Player[], 
@@ -488,9 +493,9 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [clientUid, db]);
 
   const updateRosterRequirements = useCallback(async (requirements: RosterRequirements) => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active') return;
+    if (!activeDraftId) return;
     try {
-      const dRef = doc(db, 'drafts', draftIdFromUrl);
+      const dRef = doc(db, 'drafts', activeDraftId);
       await updateDoc(dRef, {
         rosterRequirements: requirements,
         updatedAt: serverTimestamp()
@@ -508,19 +513,19 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
       throw err;
     }
-  }, [draftIdFromUrl, db, toast]);
+  }, [activeDraftId, db, toast]);
 
   const updateTeamName = useCallback((teamId: string, newName: string) => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active') return;
-    const teamRef = doc(db, 'drafts', draftIdFromUrl, 'teams', teamId);
+    if (!activeDraftId) return;
+    const teamRef = doc(db, 'drafts', activeDraftId, 'teams', teamId);
     updateDocumentNonBlocking(teamRef, { 
       name: newName,
       updatedAt: new Date().toISOString()
     });
-  }, [draftIdFromUrl, db]);
+  }, [activeDraftId, db]);
 
   const rollbackToPick = useCallback(async (targetPickIndex: number) => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active') return;
+    if (!activeDraftId) return;
 
     const picksToDelete = session.picks.filter(p => p.overall >= targetPickIndex);
     const CHUNK_SIZE = 200; // 200 items * 2 ops = 400 ops (safe under 500 limit)
@@ -530,11 +535,11 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const chunk = picksToDelete.slice(i, i + CHUNK_SIZE);
         const batch = writeBatch(db);
         chunk.forEach(p => {
-          const pRef = doc(db, 'drafts', draftIdFromUrl, 'draftPicks', p.id);
+          const pRef = doc(db, 'drafts', activeDraftId, 'draftPicks', p.id);
           batch.delete(pRef);
           
           if (p.playerId !== 'PASSED') {
-            const playerRef = doc(db, 'drafts', draftIdFromUrl, 'players', p.playerId);
+            const playerRef = doc(db, 'drafts', activeDraftId, 'players', p.playerId);
             batch.update(playerRef, {
               draftedBy: null,
               teamId: null,
@@ -545,7 +550,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         await batch.commit();
       }
 
-      const dRef = doc(db, 'drafts', draftIdFromUrl);
+      const dRef = doc(db, 'drafts', activeDraftId);
       await updateDoc(dRef, {
         currentPickIndex: targetPickIndex,
         updatedAt: serverTimestamp()
@@ -556,54 +561,40 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       console.error("Error during draft rollback:", e);
       toast({ variant: "destructive", title: "Rollback Failed", description: "Insufficient permissions or network issue." });
     }
-  }, [draftIdFromUrl, db, session.picks, toast]);
+  }, [activeDraftId, db, session.picks, toast]);
 
   const draftPlayer = useCallback((playerId: string, teamId: string) => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active' || !session.id) return;
+    if (!activeDraftId || !session.id) return;
     
     const draftingNowId = getCurrentDraftingTeamId();
     if (teamId !== draftingNowId) return;
 
-    const playerToDraft = session.players.find(p => p.id === playerId);
+    const playerToDraft = playerById.get(playerId);
     if (!playerToDraft) return;
 
     const rosterReqs = session.config.rosterRequirements || DEFAULT_ROSTER_REQUIREMENTS;
-    const posKey = playerToDraft.position.toLowerCase() as keyof typeof rosterReqs.maxPerPosition;
-    const maxForPos = rosterReqs.maxPerPosition?.[posKey];
-
-    // Enforce positional maximum limit
-    if (maxForPos !== null && maxForPos !== undefined && maxForPos > 0) {
-      const currentPosCount = session.players.filter(p => p.draftedBy === teamId && p.position === playerToDraft.position).length;
-      if (currentPosCount >= maxForPos) {
-        toast({
-          variant: "destructive",
-          title: "Position Limit Reached",
-          description: `You have reached the maximum allowed limit for ${playerToDraft.position} (${maxForPos}).`,
-        });
-        return;
-      }
+    const block = getDraftBlock(playerToDraft, teamCounts.get(teamId), rosterReqs);
+    if (block?.reason === 'position') {
+      toast({
+        variant: "destructive",
+        title: "Position Limit Reached",
+        description: `You have reached the maximum allowed limit for ${playerToDraft.position} (${block.limit}).`,
+      });
+      return;
     }
-
-    // Enforce overall roster capacity
-    if (playerToDraft.position !== 'PICK') {
-      const currentTeamPlayers = session.players.filter(p => p.draftedBy === teamId && p.position !== 'PICK');
-      const starterSlotsCount = Object.values(rosterReqs.starters || {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
-      const rosterLimit = (starterSlotsCount > 0 ? starterSlotsCount : 10) + 18;
-
-      if (currentTeamPlayers.length >= rosterLimit) {
-        toast({
-          variant: "destructive",
-          title: "Roster Full",
-          description: `You have reached the maximum roster limit (${rosterLimit} players).`,
-        });
-        return;
-      }
+    if (block?.reason === 'roster') {
+      toast({
+        variant: "destructive",
+        title: "Roster Full",
+        description: `You have reached the maximum roster limit (${block.limit} players).`,
+      });
+      return;
     }
 
     const currentPick = session.currentPickIndex;
-    const playerRef = doc(db, 'drafts', draftIdFromUrl, 'players', playerId);
-    const pickRef = doc(collection(db, 'drafts', draftIdFromUrl, 'draftPicks'));
-    const draftRefUpdate = doc(db, 'drafts', draftIdFromUrl);
+    const playerRef = doc(db, 'drafts', activeDraftId, 'players', playerId);
+    const pickRef = doc(collection(db, 'drafts', activeDraftId, 'draftPicks'));
+    const draftRefUpdate = doc(db, 'drafts', activeDraftId);
 
     const creatorId = draftDoc?.creatorId || 'unknown';
     const membersMap = draftDoc?.members || { [clientUid]: 'participant' };
@@ -614,7 +605,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       pickNumber: currentPick,
       playerId,
       teamId,
-      draftId: draftIdFromUrl,
+      draftId: activeDraftId,
       id: pickRef.id,
       pickedAt: new Date().toISOString(),
       creatorId,
@@ -636,35 +627,24 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       updatedAt: serverTimestamp()
     });
 
-    const team = session.teams.find(t => t.id === teamId);
-    
-    if (playerToDraft && team) {
-      const allPicks = [...session.picks.map(p => {
-        const pPlayer = session.players.find(pl => pl.id === p.playerId);
-        const pTeam = session.teams.find(tl => tl.id === p.teamId);
-        return {
-          overall: p.overall,
-          teamName: pTeam?.name || p.teamId,
-          playerName: p.isPass ? 'PASSED' : (pPlayer?.name || p.playerId),
-          position: p.isPass ? '-' : (pPlayer?.position || 'N/A')
-        };
-      }), {
-        overall: currentPick,
-        teamName: team.name,
-        playerName: playerToDraft.name,
-        position: playerToDraft.position
-      }].sort((a,b) => a.overall - b.overall);
+    const team = teamById.get(teamId);
 
+    if (team) {
       sendDraftSummaryUpdateAction({
         draftName: session.title,
         commissionerEmail: session.commissionerEmail || '',
         webhookUrl: session.webhookUrl,
-        picks: allPicks
+        picks: buildSummaryPicks(session.picks, playerById, teamById, {
+          overall: currentPick,
+          teamName: team.name,
+          playerName: playerToDraft.name,
+          position: playerToDraft.position
+        })
       }).catch((err) => {
         console.error("Error sending draft summary update after pick:", err);
       });
     }
-  }, [draftIdFromUrl, clientUid, session, getCurrentDraftingTeamId, db, draftDoc?.creatorId, draftDoc?.members, toast]);
+  }, [activeDraftId, clientUid, session, playerById, teamById, teamCounts, getCurrentDraftingTeamId, db, draftDoc?.creatorId, draftDoc?.members, toast]);
 
   const deleteDraft = useCallback(async (dId: string) => {
     if (!dId) return;
@@ -672,7 +652,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (typeof document !== 'undefined') {
         document.body.style.pointerEvents = 'auto';
       }
-      if (draftIdFromUrl === dId) {
+      if (activeDraftId === dId) {
         router.push('/');
       }
       await deleteDoc(doc(db, 'drafts', dId));
@@ -685,14 +665,17 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         document.body.style.pointerEvents = 'auto';
       }
     }
-  }, [draftIdFromUrl, router, db, toast]);
+  }, [activeDraftId, router, db, toast]);
 
   const resetSession = useCallback(async () => {
-    if (!draftIdFromUrl || draftIdFromUrl === 'active') return;
-    await deleteDraft(draftIdFromUrl);
-  }, [draftIdFromUrl, deleteDraft]);
+    if (!activeDraftId) return;
+    await deleteDraft(activeDraftId);
+  }, [activeDraftId, deleteDraft]);
   const contextValue = useMemo(() => ({
     session, 
+    playerById,
+    teamById,
+    pickByOverall,
     myDrafts,
     draftPlayer, 
     skipPick,
@@ -704,7 +687,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     rollbackToPick,
     getCurrentDraftingTeamId,
     claimTeam,
-    isLoading: (draftIdFromUrl && draftIdFromUrl !== 'active')
+    isLoading: activeDraftId
       ? (isDraftLoading || isPlayersLoading || isTeamsLoading || isPicksLoading)
       : (isUserLoading || isMyDraftsLoading),
     participantTeamId: participantDoc?.teamId || null,
@@ -715,6 +698,9 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     closeConfigureDraft
   }), [
     session,
+    playerById,
+    teamById,
+    pickByOverall,
     myDrafts,
     draftPlayer,
     skipPick,
@@ -726,7 +712,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     rollbackToPick,
     getCurrentDraftingTeamId,
     claimTeam,
-    draftIdFromUrl,
+    activeDraftId,
     isDraftLoading,
     isPlayersLoading,
     isTeamsLoading,
