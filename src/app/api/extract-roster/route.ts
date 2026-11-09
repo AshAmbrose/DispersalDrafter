@@ -299,7 +299,14 @@ CRITICAL RULES & GUIDELINES:
     };
 
     let response;
-    const candidateModels = ["gemini-2.5-flash", "gemini-3.8-flash", "gemini-flash-latest"];
+    // Cheapest-first (USD per 1M tokens, input/output, as of Nov 2026). Falls through to the next model
+    // on error, e.g. when a key has no access to gemini-2.5-flash-lite (existing users only).
+    // Avoid "-latest" aliases: they can silently move to a pricier model.
+    const candidateModels = [
+      "gemini-2.5-flash-lite", // $0.10 / $0.40
+      "gemini-3.1-flash-lite", // $0.25 / $1.50
+      "gemini-3.5-flash-lite", // $0.30 / $2.50
+    ];
     let lastError = null;
 
     for (const modelName of candidateModels) {
