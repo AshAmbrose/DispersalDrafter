@@ -13,7 +13,7 @@ Dispersal Drafter coordinates complex multi-team dynasty fantasy football disper
   - Full-tile faded position color backgrounds (Quarterback: Sky Blue, Running Back: Emerald Green, Wide Receiver: Amber Gold, Tight End: Violet Purple, Defense: Rose Red, Rookie Draft Picks: Orange) for immediate visual identification of positional runs across rounds.
 - **Role-Scoped Access Control**:
   - **Commissioner View**: Full administrative control, CSV and AI screenshot roster pool ingestion, team slot configuration, pick rollbacks, and export capabilities.
-  - **Drafting Player View**: Individual managers access their assigned team via secure private links (`/draft/{id}?code={code}`). Navigation is scoped exclusively to **My Picks**, **Live Board**, **Asset Pool**, and **Roster**. The Drafts Library and commissioner tools are completely hidden and protected.
+  - **Drafting Player View**: Individual managers access their assigned team via secure private links (`/draft/{id}?code={code}`). Navigation is scoped to **My Picks**, **Live Board**, **Asset Pool**, and **Roster**, and the Drafts Library and commissioner tools are hidden from players in the UI. Note that these roles are enforced by the app's interface, not by the database; see the security note under *Getting Started*.
   - **Public Spectator View**: Read-only live board and asset pool for league observers.
 - **AI-Powered Screenshot Ingestion**:
   - Ingests Sleeper, MFL, ESPN, and Yahoo roster screenshots via Google Gemini Vision (`/api/extract-roster`).
@@ -79,10 +79,12 @@ For an in-depth architectural breakdown, see [docs/ARCHITECTURE.md](docs/ARCHITE
    4. Open the database's **Rules** tab, paste in the contents of [firestore.rules](firestore.rules),
       and publish. The repo has no `firebase.json`, so deploying through the console is the simplest route.
 
-   > **Security note:** the bundled `firestore.rules` currently allows anyone who can reach the app to
-   > read, write and delete draft data (`allow ... if true`). Commissioner/player/spectator roles are
-   > enforced in the UI only, not by the database. Treat links and the Firebase config as public, and
-   > tighten the rules before running anything you care about on a publicly reachable deployment.
+   > **Security note:** the bundled `firestore.rules` is deliberately open: anyone who has the app and
+   > the Firebase config can read, write and delete draft data (`allow ... if true`). Commissioner,
+   > player and spectator roles, and team access codes, are enforced by the UI only, not by the
+   > database. This suits a trusted league where drafts are shared by private link. Do not rely on it
+   > for anything sensitive, and do not reuse a Firebase project that holds other data. Real
+   > enforcement would need Firebase Anonymous Authentication plus rules that check ownership.
 
 4. **Configure environment variables**:
    ```bash

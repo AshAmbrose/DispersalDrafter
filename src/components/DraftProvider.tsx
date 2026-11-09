@@ -25,7 +25,6 @@ import {
   doc, 
   writeBatch, 
   serverTimestamp, 
-  increment,
   query,
   where,
   deleteDoc,
@@ -57,7 +56,7 @@ interface DraftContextType {
   teamById: Map<string, Team>;
   pickByOverall: Map<number, Pick>;
   myDrafts: any[] | null;
-  draftPlayer: (playerId: string, teamId: string) => void;
+  draftPlayer: (playerId: string, teamId: string) => Promise<void>;
   skipPick: (teamId: string) => void;
   updateTeamName: (teamId: string, newName: string) => void;
   initializeDraft: (
@@ -83,6 +82,9 @@ interface DraftContextType {
 }
 
 const DraftContext = createContext<DraftContextType | undefined>(undefined);
+
+/** Thrown inside the pick transaction when another client already advanced the draft. */
+class PickConflictError extends Error {}
 
 const generateCode = () => Math.random().toString(36).substring(2, 8).toUpperCase();
 
@@ -287,7 +289,8 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const isCommissioner = useMemo(() => {
     if (!activeDraftId) return true;
-    if (!draftDoc) return true;
+    // Not commissioner until the draft document has loaded and ownership can be checked.
+    if (!draftDoc) return false;
     return draftDoc.creatorId === clientUid || draftDoc.members?.[clientUid] === 'owner' || draftDoc.creatorId === 'unknown';
   }, [activeDraftId, draftDoc, clientUid]);
 
@@ -536,7 +539,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [activeDraftId, db, session.picks, toast]);
 
-  const draftPlayer = useCallback((playerId: string, teamId: string) => {
+  const draftPlayer = useCallback(async (playerId: string, teamId: string): Promise<void> => {
     if (!activeDraftId || !session.id) return;
     
     const draftingNowId = getCurrentDraftingTeamId();
@@ -585,20 +588,45 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       members: membersMap
     };
 
-    updateDocumentNonBlocking(playerRef, { 
-      draftedBy: teamId, 
-      teamId: teamId,
-      pickNumber: currentPick,
-      members: membersMap,
-      creatorId
-    });
-    
-    setDocumentNonBlocking(pickRef, pickData, { merge: true });
+    // Atomic pick: re-check the draft pointer and the player inside a transaction so two clients
+    // picking at once cannot both succeed (same approach as skipPick).
+    try {
+      await runTransaction(db, async (txn) => {
+        const [draftSnap, playerSnap] = await Promise.all([txn.get(draftRefUpdate), txn.get(playerRef)]);
+        if (!draftSnap.exists() || !playerSnap.exists()) throw new PickConflictError();
+        if (draftSnap.data().currentPickIndex !== currentPick || playerSnap.data().draftedBy) {
+          throw new PickConflictError();
+        }
 
-    updateDocumentNonBlocking(draftRefUpdate, { 
-      currentPickIndex: increment(1),
-      updatedAt: serverTimestamp()
-    });
+        txn.update(playerRef, {
+          draftedBy: teamId,
+          teamId: teamId,
+          pickNumber: currentPick,
+          members: membersMap,
+          creatorId
+        });
+        txn.set(pickRef, pickData);
+        txn.update(draftRefUpdate, {
+          currentPickIndex: currentPick + 1,
+          updatedAt: serverTimestamp()
+        });
+      });
+    } catch (err) {
+      if (err instanceof PickConflictError) {
+        toast({
+          variant: "destructive",
+          title: "Pick Not Available",
+          description: "That pick was already made or the draft moved on. The board has been refreshed.",
+        });
+      } else {
+        console.error("Error executing atomic draftPlayer transaction:", err);
+        toast({
+          variant: "destructive",
+          title: "Pick Failed",
+          description: "Could not save your pick. Check your connection and try again.",
+        });
+      }
+    }
   }, [activeDraftId, clientUid, session, playerById, teamCounts, getCurrentDraftingTeamId, db, draftDoc?.creatorId, draftDoc?.members, toast]);
 
   const deleteDraft = useCallback(async (dId: string) => {

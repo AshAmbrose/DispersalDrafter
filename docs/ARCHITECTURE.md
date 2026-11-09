@@ -58,7 +58,7 @@ Dispersal Drafter provides a dedicated, real-time platform that handles:
 
 ## 3. Role-Based Access Control & Navigation Security
 
-Dispersal Drafter implements strict boundaries between three distinct user profiles:
+Dispersal Drafter separates three user profiles in the UI. **These boundaries are enforced by the client only.** The shipped `firestore.rules` is intentionally open (`allow ... if true`) and the app identifies users by a browser-local ID when Firebase anonymous sign-in is unavailable, so the database itself does not distinguish commissioners, players and spectators. Treat the app as suitable for trusted leagues:
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
