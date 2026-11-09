@@ -74,7 +74,7 @@ For an in-depth architectural breakdown, see [docs/ARCHITECTURE.md](docs/ARCHITE
    ```bash
    cp .env.example .env.local
    ```
-   Add your server-side API keys (`GEMINI_API_KEY` for AI roster extraction, and optional `RESEND_API_KEY` for email notifications).
+   Add your server-side API key (`GEMINI_API_KEY` for AI roster extraction).
 
 4. **Launch development server**:
    ```bash

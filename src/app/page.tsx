@@ -341,7 +341,6 @@ function PageContent() {
   
   const [mounted, setMounted] = useState(false);
   const [draftName, setDraftName] = useState('Dispersal Draft');
-  const [commEmail, setCommEmail] = useState('');
   const [teamCount, setTeamCount] = useState(4);
   const [rounds, setRounds] = useState(12);
   const [stagedPlayers, setStagedPlayers] = useState<Player[] | null>(null);
@@ -413,8 +412,6 @@ function PageContent() {
         teamCount, 
         rounds, 
         draftName || 'Dispersal Draft', 
-        commEmail, 
-        '',
         rosterRequirements
       );
       setIsImporting(false);
@@ -1091,17 +1088,6 @@ function PageContent() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label className="text-xs font-semibold text-slate-700">Commissioner Email (Summary Updates)</Label>
-                        <Input 
-                          type="email"
-                          placeholder="commissioner@example.com" 
-                          value={commEmail} 
-                          onChange={(e) => setCommEmail(e.target.value)} 
-                          className="bg-white text-slate-900 text-xs h-9 rounded-xl border-slate-200"
-                        />
-                      </div>
-
-                      <div className="space-y-1.5">
                         <Label className="text-xs font-semibold text-slate-700">Number of Teams</Label>
                         <Input 
                           type="number" 
@@ -1395,10 +1381,6 @@ function PageContent() {
                 <div>
                   <div className="text-xs font-semibold text-slate-900 flex items-center gap-2">
                     <span className="whitespace-nowrap">{session.title}</span>
-                    <span className="text-slate-300">·</span>
-                    <span className="text-slate-500 font-mono text-[11px] whitespace-nowrap">
-                      {session.webhookUrl ? "Webhook Connected" : "No Webhook"}
-                    </span>
                   </div>
                   <div className="text-[11px] text-slate-500 flex items-center gap-2 whitespace-nowrap">
                     <span>{session.teams.length} Teams</span>

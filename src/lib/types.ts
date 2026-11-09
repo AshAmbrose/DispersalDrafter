@@ -104,10 +104,6 @@ export interface DraftSession {
   id: string;
   /** User-facing draft title (e.g., 'Apex Dynasty Dispersal Draft') */
   title: string;
-  /** Optional commissioner contact email for summary alerts */
-  commissionerEmail?: string;
-  /** Optional webhook endpoint (Discord/Slack) for real-time pick notifications */
-  webhookUrl?: string;
   /** All assets in the draft pool (available and drafted) */
   players: Player[];
   /** Participating teams in order of slot assignment */

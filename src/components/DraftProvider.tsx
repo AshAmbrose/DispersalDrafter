@@ -47,10 +47,8 @@ import {
   updateDocumentNonBlocking
 } from '@/firebase';
 import { Player, Team, Pick, DraftSession, RosterRequirements, DEFAULT_ROSTER_REQUIREMENTS } from '@/lib/types';
-import { sendDraftSummaryUpdateAction } from '@/app/actions/draft-actions';
 import { useToast } from "@/hooks/use-toast";
 import { buildTeamCounts, getDraftBlock } from '@/lib/roster-rules';
-import { buildSummaryPicks } from '@/lib/draft-summary';
 
 interface DraftContextType {
   session: DraftSession;
@@ -67,8 +65,6 @@ interface DraftContextType {
     teamCount: number, 
     rounds: number, 
     name: string, 
-    email: string, 
-    webhookUrl: string,
     rosterRequirements?: RosterRequirements
   ) => Promise<string>;
   updateRosterRequirements: (requirements: RosterRequirements) => Promise<void>;
@@ -226,8 +222,6 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return {
       id: draftDoc.id,
       title: draftDoc.name || 'Live League Draft',
-      commissionerEmail: draftDoc.commissionerEmail,
-      webhookUrl: draftDoc.webhookUrl,
       players: sortedPlayers,
       teams: sortedTeams,
       picks: sortedPicks,
@@ -340,27 +334,10 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
 
       if (!committed) return;
-
-      const team = teamById.get(teamId);
-      if (team) {
-        sendDraftSummaryUpdateAction({
-          draftName: session.title,
-          commissionerEmail: session.commissionerEmail || '',
-          webhookUrl: session.webhookUrl,
-          picks: buildSummaryPicks(session.picks, playerById, teamById, {
-            overall: currentPick,
-            teamName: team.name,
-            playerName: 'PASSED',
-            position: '-'
-          })
-        }).catch((err) => {
-          console.error("Error sending draft summary update after skip:", err);
-        });
-      }
     } catch (err) {
       console.error("Error executing atomic skipPick transaction:", err);
     }
-  }, [db, activeDraftId, clientUid, session, draftDoc, teamById, playerById]);
+  }, [db, activeDraftId, clientUid, session, draftDoc]);
 
   // AUTO-SKIP LOGIC: Automatically advance if team is full or has reached position caps for all available assets
   useEffect(() => {
@@ -404,8 +381,6 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     teamCount: number, 
     rounds: number, 
     name: string, 
-    email: string, 
-    webhookUrl: string,
     rosterRequirements?: RosterRequirements
   ): Promise<string> => {
     const creatorId = clientUid;
@@ -418,8 +393,6 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const draftData = {
       id: dId,
       name: name || 'Live League Draft',
-      commissionerEmail: email,
-      webhookUrl: webhookUrl,
       status: 'in_progress',
       currentPickIndex: 1,
       rounds,
@@ -626,25 +599,7 @@ export const DraftProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       currentPickIndex: increment(1),
       updatedAt: serverTimestamp()
     });
-
-    const team = teamById.get(teamId);
-
-    if (team) {
-      sendDraftSummaryUpdateAction({
-        draftName: session.title,
-        commissionerEmail: session.commissionerEmail || '',
-        webhookUrl: session.webhookUrl,
-        picks: buildSummaryPicks(session.picks, playerById, teamById, {
-          overall: currentPick,
-          teamName: team.name,
-          playerName: playerToDraft.name,
-          position: playerToDraft.position
-        })
-      }).catch((err) => {
-        console.error("Error sending draft summary update after pick:", err);
-      });
-    }
-  }, [activeDraftId, clientUid, session, playerById, teamById, teamCounts, getCurrentDraftingTeamId, db, draftDoc?.creatorId, draftDoc?.members, toast]);
+  }, [activeDraftId, clientUid, session, playerById, teamCounts, getCurrentDraftingTeamId, db, draftDoc?.creatorId, draftDoc?.members, toast]);
 
   const deleteDraft = useCallback(async (dId: string) => {
     if (!dId) return;

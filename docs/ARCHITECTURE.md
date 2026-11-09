@@ -23,10 +23,7 @@ Dispersal Drafter provides a dedicated, real-time platform that handles:
 │   ├── ARCHITECTURE.md          # Comprehensive architectural and system documentation
 │   └── blueprint.md             # Original product blueprint and core specifications
 ├── src/
-│   ├── ai/                      # AI server flows and Genkit configuration
 │   ├── app/
-│   │   ├── actions/
-│   │   │   └── draft-actions.ts # Server action for email/webhook notifications
 │   │   ├── api/
 │   │   │   └── extract-roster/  # Gemini vision route for screenshot roster extraction
 │   │   ├── draft/
@@ -124,8 +121,6 @@ All draft operations are persisted in Firebase Firestore under a scalable hierar
 - `currentPickIndex`: Number — Current overall pick number on the clock (1-indexed).
 - `rounds`: Number — Total rounds scheduled for the dispersal draft.
 - `snake`: Boolean — Whether rounds alternate picking direction.
-- `commissionerEmail`: String — Email for notification digests.
-- `webhookUrl`: String — Optional Discord/Slack webhook URL.
 - `createdAt` / `updatedAt`: Firestore ServerTimestamp.
 - `members`: Map — `{ [uid]: 'owner' | 'participant' }`.
 
