@@ -2,7 +2,7 @@
 
 A web app for running live dispersal drafts in dynasty fantasy football leagues.
 
-<!-- TODO: add a screenshot of the live draft board here, e.g. ![Live draft board](docs/board.png) -->
+![The live draft board partway through a four-team draft](docs/images/live-board.png)
 
 ## Why I built this
 
@@ -21,6 +21,10 @@ The leagues I run now use it for our drafts. I built it with AI coding tools: it
 - **Or load them from a CSV.** If you'd rather type the pool up yourself, upload a simple spreadsheet instead.
 - **Roster rules.** Set starting lineup slots and caps per position. Teams that are full get skipped automatically.
 - **Undo and export.** The commissioner can roll back to an earlier pick, and download the results as a CSV when it's done.
+
+Here's the screenshot import in action. Gemini has read the rosters, filled in missing ages, and set aside two picks that had already been traded away:
+
+![Reviewing players and picks pulled from roster screenshots](docs/images/screenshot-import.png)
 
 ## Pages
 

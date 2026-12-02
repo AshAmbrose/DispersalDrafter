@@ -706,7 +706,7 @@ function PageContent() {
                             <span>League & Drafting Structure</span>
                           </h3>
                           <p className="text-[11px] text-slate-500">
-                            Configure draft title, commissioner email, and participating franchises
+                            Set the draft name, number of teams, and rounds
                           </p>
                         </div>
                       </div>
