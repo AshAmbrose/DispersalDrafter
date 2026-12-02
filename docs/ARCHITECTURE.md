@@ -1,17 +1,17 @@
 # Dispersal Drafter: Technical Architecture & System Documentation
 
-This document provides a comprehensive technical overview of **Dispersal Drafter**, detailing its architectural design, component hierarchy, role-based security isolation, data model, and runtime workflows.
+This document explains how **Dispersal Drafter** is put together: the main pieces of code, how the three user roles work, how data is stored, and how screenshot import works.
 
 ---
 
-## 1. Executive Summary & Purpose
+## 1. What it's for
 
 In Dynasty Fantasy Football leagues, when multiple franchises lose their managers or undergo contraction, their combined rosters and future draft picks are pooled together into a **Dispersal Draft**. New or remaining managers participate in a snake draft to select players and rookie draft capital to build their new rosters.
 
-Dispersal Drafter provides a dedicated, real-time platform that handles:
+Dispersal Drafter handles:
 1. **Asset Ingestion**: Ingesting rosters and draft capital via CSV upload or AI-powered screenshot vision extraction (Sleeper, MFL, ESPN, Yahoo).
 2. **Turn-Based Drafting**: Real-time snake draft progression with pick clocks, turn locks, and multi-device synchronization.
-3. **Role-Based Access**: Strict boundary separation between the **Draft Commissioner** (managing the league), **Drafting Players** (restricted to their individual team), and **Spectators** (read-only observers).
+3. **Role-Based Access**: Separate views for the **Draft Commissioner** (running the draft), **Drafting Players** (each limited to their own team) and **Spectators** (read-only). These are enforced in the app, not the database; see section 3.
 4. **Live Board Visualization**: Color-coded position grid giving visual transparency into draft runs across Quarterbacks, Running Backs, Wide Receivers, Tight Ends, Defenses, and Rookie Picks.
 
 ---
@@ -20,8 +20,8 @@ Dispersal Drafter provides a dedicated, real-time platform that handles:
 
 ```
 ├── docs/
-│   ├── ARCHITECTURE.md          # Comprehensive architectural and system documentation
-│   └── blueprint.md             # Original product blueprint and core specifications
+│   ├── ARCHITECTURE.md          # This document
+│   └── sample-pool.csv          # Example CSV for loading a player pool
 ├── src/
 │   ├── app/
 │   │   ├── api/
@@ -157,7 +157,7 @@ All draft operations are persisted in Firebase Firestore under a scalable hierar
 1. **Upload**: Commissioners upload multi-page screenshots from their fantasy platform.
 2. **Client Compression** (`image-compression.ts`): Large images (such as high-res iPhone Retina screenshots) are resized client-side to ensure fast transmission and avoid payload timeouts.
 3. **Extraction Route** (`/api/extract-roster`):
-   - Invokes Google Gemini Vision (`gemini-2.5-flash` / `gemini-3.8-flash`).
+   - Calls Google Gemini, trying the cheapest image-capable Flash-Lite models first (`gemini-2.5-flash-lite`, then `gemini-3.1-flash-lite`, then `gemini-3.5-flash-lite`).
    - Uses strict JSON structured output schemas (`Type.ARRAY` of `ExtractedItem`).
    - Standardizes rookie pick naming conventions (`2025 Round 1 (1.02)`).
    - Identifies traded-away capital and separates it into a discounted pool.
